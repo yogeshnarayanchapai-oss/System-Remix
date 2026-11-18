@@ -7,7 +7,9 @@ import os
 import re
 import subprocess
 import sys
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, getcontext
+
+getcontext().prec = 1000
 
 TABLES = [
     "access_logs",
@@ -33,6 +35,30 @@ TABLES = [
     "wallet_transfers",
 ]
 
+IMPORT_ORDER = [
+    "parties",
+    "paypal_accounts",
+    "nepali_accounts",
+    "networth_categories",
+    "networth_subcategories",
+    "networth_settings",
+    "users",
+    "paypal_emails",
+    "transactions",
+    "party_transactions",
+    "nepali_account_ledger",
+    "wallet_transfers",
+    "user_account_access",
+    "user_roles",
+    "networth_entries",
+    "profit_summary",
+    "active_accounts",
+    "otp_sessions",
+    "party_sessions",
+    "access_logs",
+    "user_activity_logs",
+]
+
 COPY_START = re.compile(r"^COPY public\.([a-z0-9_]+) \((.*)\) FROM stdin;$")
 AUTH_USER_COPY_START = re.compile(r"^COPY auth\.users \((.*)\) FROM stdin;$")
 SUM_COLUMNS = {
@@ -54,7 +80,9 @@ def psql(database_url: str, sql_text: str) -> str:
         capture_output=True,
     )
     if result.returncode:
-        raise RuntimeError("Database operation failed; database details were withheld.")
+        error_lines = [line for line in result.stderr.splitlines() if line.startswith("ERROR:")]
+        summary = re.sub(r"'[^']*'", "<value>", error_lines[0]) if error_lines else "Database operation failed"
+        raise RuntimeError(summary)
     return result.stdout.strip()
 
 
@@ -77,6 +105,7 @@ def main() -> int:
         return 2
 
     backup_path = sys.argv[1]
+    stage = "checking empty Replit target tables"
     try:
         empty_check = " UNION ALL ".join(
             f"SELECT '{name}', count(*) FROM public.wm_{name}" for name in TABLES
@@ -87,8 +116,9 @@ def main() -> int:
             print("Import stopped: one or more Replit target tables are not empty.")
             return 2
 
+        stage = "extracting application data from the backup"
         restored = subprocess.run(
-            ["pg_restore", "--data-only", "--schema=public", "--no-owner", "--no-privileges", backup_path],
+            ["pg_restore", "--data-only", "--schema=public", "--no-owner", "--no-privileges", "--file=-", backup_path],
             capture_output=True,
             text=True,
         )
@@ -96,8 +126,9 @@ def main() -> int:
             print("Could not read the backup with the installed pg_restore.")
             return 2
 
+        stage = "extracting staff login records from the backup"
         auth_restored = subprocess.run(
-            ["pg_restore", "--data-only", "--schema=auth", "--table=users", "--no-owner", "--no-privileges", backup_path],
+            ["pg_restore", "--data-only", "--schema=auth", "--table=users", "--no-owner", "--no-privileges", "--file=-", backup_path],
             capture_output=True,
             text=True,
         )
@@ -105,6 +136,7 @@ def main() -> int:
             print("Could not read the staff login records from the backup.")
             return 2
 
+        stage = "preparing data and integrity checks"
         auth_users: list[tuple[str, str | None, str | None, str, str]] = []
         auth_columns: list[str] = []
         in_auth_copy = False
@@ -135,22 +167,27 @@ def main() -> int:
         if in_auth_copy or not auth_users:
             raise RuntimeError("The backup did not contain usable staff login records.")
 
-        transformed = ["BEGIN;\n"]
+        auth_inserts: list[str] = []
         for user_id, email, password_hash, created_at, updated_at in auth_users:
             if not re.fullmatch(r"[0-9a-fA-F-]{36}", user_id):
                 raise RuntimeError("A staff user ID in the backup was invalid.")
             created_at_value = None if created_at == r"\N" else created_at
             updated_at_value = None if updated_at == r"\N" else updated_at
-            transformed.append(
+            auth_inserts.append(
                 "INSERT INTO public.wm_auth_users (id, email, password_hash, created_at, updated_at) "
                 f"VALUES ('{user_id}'::uuid, {sql_literal(email)}, {sql_literal(password_hash)}, "
                 f"{sql_literal(created_at_value)}, {sql_literal(updated_at_value)});\n"
             )
         expected: dict[str, int] = {}
         expected_sums: dict[tuple[str, str], Decimal] = {}
+        copy_blocks: dict[str, list[str]] = {}
+        prelude: list[str] = []
+        postlude: list[str] = []
         current_table: str | None = None
         current_columns: list[str] = []
+        current_block: list[str] = []
         in_copy = False
+        saw_copy = False
         for line in restored.stdout.splitlines(keepends=True):
             if not in_copy:
                 match = COPY_START.match(line.rstrip("\r\n"))
@@ -161,19 +198,28 @@ def main() -> int:
                     current_table = source_table
                     expected[source_table] = 0
                     current_columns = [column.strip() for column in match.group(2).split(",")]
-                    transformed.append(line.replace(f"public.{source_table}", f"public.wm_{source_table}", 1))
+                    current_block = [line.replace(f"public.{source_table}", f"public.wm_{source_table}", 1)]
                     in_copy = True
+                    saw_copy = True
+                elif line.strip().lower() == "set transaction_timeout = 0;":
+                    # PostgreSQL 17's pg_restore emits this setting; Replit's
+                    # managed target may run an earlier server version.
+                    continue
+                elif saw_copy:
+                    postlude.append(line)
                 else:
-                    transformed.append(line)
+                    prelude.append(line)
                 continue
 
             if line.rstrip("\r\n") == r"\.":
-                transformed.append(line)
+                current_block.append(line)
+                copy_blocks[current_table] = current_block
                 current_table = None
                 current_columns = []
+                current_block = []
                 in_copy = False
                 continue
-            transformed.append(line)
+            current_block.append(line)
             expected[current_table] += 1
             if current_table in SUM_COLUMNS:
                 values = line.rstrip("\r\n").split("\t")
@@ -188,8 +234,16 @@ def main() -> int:
                     key = (current_table, column)
                     expected_sums[key] = expected_sums.get(key, Decimal(0)) + amount
 
-        if in_copy or set(expected) != set(TABLES):
+        if in_copy or set(expected) != set(TABLES) or set(copy_blocks) != set(TABLES):
             raise RuntimeError("The backup did not contain every expected application table.")
+
+        if set(IMPORT_ORDER) != set(TABLES):
+            raise RuntimeError("The application table import order is incomplete.")
+
+        transformed = ["BEGIN;\n", *prelude, *auth_inserts]
+        for table in IMPORT_ORDER:
+            transformed.extend(copy_blocks[table])
+        transformed.extend(postlude)
 
         checks = []
         for table, count in expected.items():
@@ -215,13 +269,15 @@ def main() -> int:
             ]
         )
 
+        stage = "importing and verifying Replit data"
         psql(database_url, "".join(transformed))
         print(f"Imported and verified {len(expected)} application tables.")
         for table in sorted(expected):
             print(f"wm_{table}: {expected[table]} rows")
         return 0
-    except Exception:
-        print("Import stopped. No source data was changed; target import was rolled back if it had started.")
+    except Exception as exc:
+        print(f"Import stopped while {stage}: {exc}")
+        print("No source data was changed; target import was rolled back if it had started.")
         return 1
 
 
