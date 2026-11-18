@@ -1,0 +1,556 @@
+import { Router } from "express";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  gte,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
+import { z } from "zod";
+import {
+  db,
+  walletAccessLogs,
+  walletActiveAccounts,
+  walletNepaliAccountLedger,
+  walletNepaliAccounts,
+  walletNetworthCategories,
+  walletNetworthEntries,
+  walletNetworthSettings,
+  walletNetworthSubcategories,
+  walletOtpSessions,
+  walletParties,
+  walletPartySessions,
+  walletPartyTransactions,
+  walletPaypalAccounts,
+  walletPaypalEmails,
+  walletProfitSummary,
+  walletTransactions,
+  walletUserAccountAccess,
+  walletUserActivityLogs,
+  walletUserRoles,
+  walletUsers,
+  walletTransfers,
+} from "@workspace/db";
+import { requireWalletManagerAuth } from "./walletmanager-auth";
+
+const router = Router();
+const tableMap: Record<string, any> = {
+  access_logs: walletAccessLogs,
+  active_accounts: walletActiveAccounts,
+  nepali_account_ledger: walletNepaliAccountLedger,
+  nepali_accounts: walletNepaliAccounts,
+  networth_categories: walletNetworthCategories,
+  networth_entries: walletNetworthEntries,
+  networth_settings: walletNetworthSettings,
+  networth_subcategories: walletNetworthSubcategories,
+  otp_sessions: walletOtpSessions,
+  parties: walletParties,
+  party_sessions: walletPartySessions,
+  party_transactions: walletPartyTransactions,
+  paypal_accounts: walletPaypalAccounts,
+  paypal_emails: walletPaypalEmails,
+  profit_summary: walletProfitSummary,
+  transactions: walletTransactions,
+  user_account_access: walletUserAccountAccess,
+  user_activity_logs: walletUserActivityLogs,
+  user_roles: walletUserRoles,
+  users: walletUsers,
+  wallet_transfers: walletTransfers,
+};
+
+const filterSchema = z.object({
+  column: z.string().min(1).max(64),
+  op: z.enum(["eq", "neq", "gt", "gte", "lt", "lte", "in", "is", "notIs", "ilike"]),
+  value: z.any(),
+});
+const requestSchema = z.object({
+  table: z.string(),
+  action: z.enum(["select", "insert", "update", "delete", "upsert"]),
+  select: z.string().optional(),
+  filters: z.array(filterSchema).max(50).default([]),
+  orFilters: z.array(filterSchema).max(20).default([]),
+  order: z.array(z.object({ column: z.string(), ascending: z.boolean().default(true) })).max(10).default([]),
+  limit: z.number().int().min(0).max(2000).optional(),
+  offset: z.number().int().min(0).optional(),
+  values: z.union([z.record(z.string(), z.unknown()), z.array(z.record(z.string(), z.unknown()))]).optional(),
+  onConflict: z.string().optional(),
+  single: z.enum(["single", "maybeSingle"]).optional(),
+});
+
+interface WalletManagerUser {
+  id: string;
+  email: string;
+  role: "ADMIN" | "EDITOR";
+  paypalAccountIds: string[];
+  nepaliAccountIds: string[];
+}
+
+function userFrom(res: any): WalletManagerUser {
+  return res.locals.walletManagerUser as WalletManagerUser;
+}
+
+function camelToSnake(value: string): string {
+  return value.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+}
+
+function snakeToCamel(value: string): string {
+  return value.replace(/_([a-z])/g, (_match, letter: string) => letter.toUpperCase());
+}
+
+function columnsFor(table: any): Record<string, any> {
+  return getTableColumns(table) as Record<string, any>;
+}
+
+function columnByDatabaseName(table: any, name: string): any {
+  const entry = Object.entries(columnsFor(table)).find(([, column]) => column.name === name);
+  return entry?.[1];
+}
+
+function rowToDatabaseNames(table: any, row: Record<string, unknown>): Record<string, unknown> {
+  const columns = columnsFor(table);
+  const output: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    const property = Object.keys(columns).find((candidate) => camelToSnake(candidate) === key);
+    if (!property) throw new Error(`Unknown column: ${key}`);
+    output[property] = value;
+  }
+  return output;
+}
+
+function rowToApi(table: any, row: Record<string, unknown>): Record<string, unknown> {
+  const columns = columnsFor(table);
+  return Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [columns[key]?.name ?? camelToSnake(key), value]),
+  );
+}
+
+function filterExpression(table: any, filter: z.infer<typeof filterSchema>): any {
+  const column = columnByDatabaseName(table, filter.column);
+  if (!column) throw new Error(`Unknown column: ${filter.column}`);
+  switch (filter.op) {
+    case "eq": return filter.value === null ? isNull(column) : eq(column, filter.value);
+    case "neq": return filter.value === null ? isNotNull(column) : ne(column, filter.value);
+    case "gt": return gt(column, filter.value);
+    case "gte": return gte(column, filter.value);
+    case "lt": return lt(column, filter.value);
+    case "lte": return lte(column, filter.value);
+    case "in":
+      if (!Array.isArray(filter.value)) throw new Error("The in filter requires a list.");
+      return filter.value.length ? inArray(column, filter.value) : sql`false`;
+    case "is": return filter.value === null ? isNull(column) : eq(column, filter.value);
+    case "notIs": return filter.value === null ? isNotNull(column) : ne(column, filter.value);
+    case "ilike": return ilike(column, String(filter.value));
+  }
+}
+
+function accountScope(column: any, ids: string[]): any {
+  return ids.length ? inArray(column, ids) : sql`false`;
+}
+
+function readPolicy(tableName: string, user: WalletManagerUser): any | null {
+  if (user.role === "ADMIN") return null;
+  switch (tableName) {
+    case "paypal_accounts": return accountScope(walletPaypalAccounts.id, user.paypalAccountIds);
+    case "paypal_emails": return accountScope(walletPaypalEmails.paypalAccountId, user.paypalAccountIds);
+    case "transactions": return accountScope(walletTransactions.paypalAccountId, user.paypalAccountIds);
+    case "wallet_transfers":
+      return or(
+        accountScope(walletTransfers.fromWalletId, user.paypalAccountIds),
+        accountScope(walletTransfers.toWalletId, user.paypalAccountIds),
+      );
+    case "nepali_accounts": return accountScope(walletNepaliAccounts.id, user.nepaliAccountIds);
+    case "party_transactions": return accountScope(walletPartyTransactions.nepaliAccountId, user.nepaliAccountIds);
+    case "nepali_account_ledger": return accountScope(walletNepaliAccountLedger.nepaliAccountId, user.nepaliAccountIds);
+    case "user_account_access": return eq(walletUserAccountAccess.userId, user.id);
+    case "user_roles": return eq(walletUserRoles.userId, user.id);
+    case "users": return eq(walletUsers.id, user.id);
+    case "access_logs":
+    case "active_accounts":
+    case "otp_sessions":
+    case "party_sessions":
+    case "user_activity_logs":
+      return sql`false`;
+    default: return null;
+  }
+}
+
+function writePolicy(tableName: string, user: WalletManagerUser): any | null {
+  if (user.role === "ADMIN") return null;
+  if (tableName === "wallet_transfers") {
+    return and(
+      accountScope(walletTransfers.fromWalletId, user.paypalAccountIds),
+      accountScope(walletTransfers.toWalletId, user.paypalAccountIds),
+    );
+  }
+  if (tableName === "nepali_account_ledger") {
+    return and(
+      accountScope(walletNepaliAccountLedger.nepaliAccountId, user.nepaliAccountIds),
+      ne(walletNepaliAccountLedger.sourceType, "TRANSFER"),
+    );
+  }
+  return readPolicy(tableName, user);
+}
+
+function assertWritePolicy(
+  tableName: string,
+  action: string,
+  values: Record<string, unknown>[],
+  user: WalletManagerUser,
+): void {
+  if (user.role === "ADMIN") return;
+  const denied = () => { throw new Error("You do not have permission to change this data."); };
+  if (["paypal_accounts", "paypal_emails", "nepali_accounts", "user_account_access", "user_roles", "users",
+    "access_logs", "active_accounts", "otp_sessions", "party_sessions", "user_activity_logs"].includes(tableName)) denied();
+
+  const hasUsd = (id: unknown) => typeof id === "string" && user.paypalAccountIds.includes(id);
+  const hasNpr = (id: unknown) => typeof id === "string" && user.nepaliAccountIds.includes(id);
+  for (const row of values) {
+    if (tableName === "transactions" && row.paypal_account_id !== undefined && !hasUsd(row.paypal_account_id)) denied();
+    if (tableName === "wallet_transfers") {
+      if (action === "insert" && (!hasUsd(row.from_wallet_id) || !hasUsd(row.to_wallet_id))) denied();
+      if (row.from_wallet_id !== undefined && !hasUsd(row.from_wallet_id)) denied();
+      if (row.to_wallet_id !== undefined && !hasUsd(row.to_wallet_id)) denied();
+    }
+    if (tableName === "party_transactions" && row.nepali_account_id !== undefined && !hasNpr(row.nepali_account_id)) denied();
+    if (tableName === "nepali_account_ledger") {
+      if (row.nepali_account_id !== undefined && !hasNpr(row.nepali_account_id)) denied();
+      if (row.source_type === "TRANSFER") denied();
+      if (action === "insert" && !hasNpr(row.nepali_account_id)) denied();
+    }
+  }
+  if (["transactions", "wallet_transfers", "party_transactions", "nepali_account_ledger"].includes(tableName)) return;
+  if (action !== "select") denied();
+}
+
+async function paypalBalanceView(user: WalletManagerUser): Promise<Record<string, unknown>[]> {
+  const policy = readPolicy("paypal_accounts", user);
+  const accounts = policy
+    ? await db.select().from(walletPaypalAccounts).where(policy)
+    : await db.select().from(walletPaypalAccounts);
+  const accountIds = accounts.map((account) => account.id);
+  if (!accountIds.length) return [];
+
+  const transactions = await db.select().from(walletTransactions)
+    .where(inArray(walletTransactions.paypalAccountId, accountIds));
+  const transfers = await db.select().from(walletTransfers).where(or(
+    inArray(walletTransfers.fromWalletId, accountIds),
+    inArray(walletTransfers.toWalletId, accountIds),
+  ));
+  const today = new Date();
+  const sevenDayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6);
+  const thirtyDayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29);
+
+  return accounts.map((account) => {
+    const rows = transactions.filter((row) => row.paypalAccountId === account.id);
+    const incoming = rows.filter((row) => row.txnType === "INCOMING");
+    const outgoing = rows.filter((row) => row.txnType === "OUTGOING");
+    const transfersIn = transfers.filter((row) => row.toWalletId === account.id);
+    const transfersOut = transfers.filter((row) => row.fromWalletId === account.id);
+    const totalReceived = incoming.reduce((sum, row) => sum + Number(row.amount), 0);
+    const totalSent = outgoing.reduce((sum, row) => sum + Number(row.amount), 0);
+    const transferIn = transfersIn.reduce((sum, row) => sum + Number(row.amount), 0);
+    const transferOut = transfersOut.reduce((sum, row) => sum + Number(row.total), 0);
+    const last7 = incoming.filter((row) => new Date(`${row.txnDate}T00:00:00`) >= sevenDayStart);
+    const last30 = incoming.filter((row) => new Date(`${row.txnDate}T00:00:00`) >= thirtyDayStart);
+    return {
+      id: account.id,
+      paypal_name: account.paypalName,
+      note: account.note,
+      is_active: account.isActive,
+      opening_balance_amount: account.openingBalanceAmount,
+      opening_balance_rate: account.openingBalanceRate,
+      opening_balance_total: account.openingBalanceTotal,
+      created_at: account.createdAt,
+      updated_at: account.updatedAt,
+      total_received: totalReceived,
+      total_sent: totalSent,
+      transfers_in: transferIn,
+      transfers_out: transferOut,
+      balance: Number(account.openingBalanceAmount ?? 0) + totalReceived - totalSent + transferIn - transferOut,
+      last_7d_count: last7.length,
+      last_7d_total: last7.reduce((sum, row) => sum + Number(row.amount), 0),
+      last_30d_count: last30.length,
+      last_30d_total: last30.reduce((sum, row) => sum + Number(row.amount), 0),
+    };
+  });
+}
+
+async function nepaliBalanceView(user: WalletManagerUser): Promise<Record<string, unknown>[]> {
+  const policy = readPolicy("nepali_accounts", user);
+  const accounts = policy
+    ? await db.select().from(walletNepaliAccounts).where(policy)
+    : await db.select().from(walletNepaliAccounts);
+  const accountIds = accounts.map((account) => account.id);
+  const ledger = accountIds.length
+    ? await db.select().from(walletNepaliAccountLedger).where(inArray(walletNepaliAccountLedger.nepaliAccountId, accountIds))
+    : [];
+  const totals = new Map<string, number>();
+  for (const entry of ledger) {
+    const value = Number(entry.amountNpr);
+    const sign = entry.entryType === "CREDIT" || entry.entryType === "TRANSFER_IN" ? 1 : -1;
+    totals.set(entry.nepaliAccountId, (totals.get(entry.nepaliAccountId) ?? 0) + sign * value);
+  }
+  return accounts.map((account) => ({
+    id: account.id,
+    name: account.name,
+    opening_balance_npr: account.openingBalanceNpr,
+    status: account.status,
+    created_at: account.createdAt,
+    updated_at: account.updatedAt,
+    available_balance_npr: Number(account.openingBalanceNpr) + (totals.get(account.id) ?? 0),
+  }));
+}
+
+function localFilter(row: Record<string, unknown>, filter: z.infer<typeof filterSchema>): boolean {
+  const value = row[filter.column];
+  switch (filter.op) {
+    case "eq": case "is": return value === filter.value;
+    case "neq": return value !== filter.value;
+    case "notIs": return filter.value === null ? value !== null : value !== filter.value;
+    case "in": return Array.isArray(filter.value) && filter.value.includes(value);
+    case "gt": return (value as any) > filter.value;
+    case "gte": return (value as any) >= filter.value;
+    case "lt": return (value as any) < filter.value;
+    case "lte": return (value as any) <= filter.value;
+    case "ilike": return String(value ?? "").toLowerCase().includes(String(filter.value).replaceAll("%", "").toLowerCase());
+  }
+}
+
+function selectViewFields(row: Record<string, unknown>, selection: string): Record<string, unknown> {
+  const fields = splitSelection(selection);
+  if (fields.includes("*")) return row;
+  const output: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (field in row) output[field] = row[field];
+    else throw new Error(`Unknown view column: ${field}`);
+  }
+  return output;
+}
+
+function splitSelection(selection: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const character of selection) {
+    if (character === "," && depth === 0) {
+      if (current.trim()) parts.push(current.trim());
+      current = "";
+      continue;
+    }
+    if (character === "(") depth += 1;
+    if (character === ")") depth -= 1;
+    current += character;
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+
+function projectRow(tableName: string, table: any, row: Record<string, unknown>, selection: string): Record<string, unknown> {
+  const fields = splitSelection(selection);
+  if (fields.includes("*")) return row;
+  const output: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (field.includes("(")) {
+      const relation = field.slice(0, field.indexOf("(")).trim();
+      if (relation in row) output[relation] = row[relation];
+      continue;
+    }
+    const [alias, name] = field.includes(":") ? field.split(":", 2) : [field, field];
+    if (!columnByDatabaseName(table, name)) throw new Error(`Unknown column: ${name}`);
+    output[alias] = row[name];
+  }
+  return output;
+}
+
+async function attachRelations(
+  tableName: string,
+  rows: Record<string, unknown>[],
+  selection: string,
+  user: WalletManagerUser,
+): Promise<void> {
+  const relations: Record<string, Record<string, { table: string; local: string; foreign: string }>> = {
+    paypal_emails: {
+      paypal_accounts: { table: "paypal_accounts", local: "paypal_account_id", foreign: "id" },
+    },
+    transactions: {
+      paypal_emails: { table: "paypal_emails", local: "paypal_email_id", foreign: "id" },
+      paypal_accounts: { table: "paypal_accounts", local: "paypal_account_id", foreign: "id" },
+    },
+    party_transactions: {
+      parties: { table: "parties", local: "party_id", foreign: "id" },
+      nepali_accounts: { table: "nepali_accounts", local: "nepali_account_id", foreign: "id" },
+    },
+  };
+  const requested = splitSelection(selection).filter((field) => field.includes("("));
+  for (const raw of requested) {
+    const relation = raw.slice(0, raw.indexOf("(")).trim();
+    const config = relations[tableName]?.[relation];
+    if (!config) throw new Error(`Unsupported relation: ${relation}`);
+    const relatedTable = tableMap[config.table];
+    const keys = [...new Set(rows.map((row) => row[config.local]).filter((value): value is string => typeof value === "string"))];
+    const policy = readPolicy(config.table, user);
+    const where = keys.length ? inArray(columnByDatabaseName(relatedTable, config.foreign), keys) : sql`false`;
+    const relatedRows = await db.select().from(relatedTable).where(policy ? and(where, policy) : where);
+    const byId = new Map(relatedRows.map((row: any) => [rowToApi(relatedTable, row)[config.foreign], rowToApi(relatedTable, row)]));
+    for (const row of rows) {
+      const related = byId.get(row[config.local] as string);
+      if (!related) {
+        row[relation] = null;
+        continue;
+      }
+      const inner = raw.slice(raw.indexOf("(") + 1, -1).trim();
+      row[relation] = inner === "*" ? related : Object.fromEntries(
+        splitSelection(inner).map((field) => [field, related[field]]),
+      );
+    }
+  }
+}
+
+router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): Promise<void> => {
+  const parsed = requestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ data: null, error: { message: "Invalid data request." } });
+    return;
+  }
+  const request = parsed.data;
+  const isPaypalView = request.table === "paypal_accounts_with_balance";
+  const isNepaliView = request.table === "nepali_accounts_with_balance";
+  const table = tableMap[request.table];
+  const user = userFrom(res);
+  if (isPaypalView || isNepaliView) {
+    if (request.action !== "select") {
+      res.status(400).json({ data: null, error: { message: "Balance views are read-only." } });
+      return;
+    }
+    try {
+      let rows = isPaypalView ? await paypalBalanceView(user) : await nepaliBalanceView(user);
+      rows = rows.filter((row) => request.filters.every((filter) => localFilter(row, filter)) &&
+        (!request.orFilters.length || request.orFilters.some((filter) => localFilter(row, filter))));
+      for (const { column, ascending } of request.order.slice().reverse()) {
+        rows.sort((a, b) => {
+          const av = a[column] as any;
+          const bv = b[column] as any;
+          return (av < bv ? -1 : av > bv ? 1 : 0) * (ascending ? 1 : -1);
+        });
+      }
+      if (request.offset) rows = rows.slice(request.offset);
+      if (request.limit !== undefined) rows = rows.slice(0, request.limit);
+      const selection = request.select || "*";
+      const data = rows.map((row) => selectViewFields(row, selection));
+      if (request.single === "single" && data.length !== 1) {
+        res.status(406).json({ data: null, error: { message: "Expected exactly one row." } });
+        return;
+      }
+      if (request.single === "maybeSingle" && data.length > 1) {
+        res.status(406).json({ data: null, error: { message: "Expected at most one row." } });
+        return;
+      }
+      res.json({ data: request.single ? data[0] ?? null : data, error: null });
+    } catch {
+      res.status(400).json({ data: null, error: { message: "Invalid view query." } });
+    }
+    return;
+  }
+  if (!table) {
+    res.status(400).json({ data: null, error: { message: "Unknown table." } });
+    return;
+  }
+
+  try {
+    const policy = request.action === "select" ? readPolicy(request.table, user) : writePolicy(request.table, user);
+    const userFilters = request.filters.map((filter) => filterExpression(table, filter));
+    const ors = request.orFilters.map((filter) => filterExpression(table, filter));
+    if (ors.length) userFilters.push(or(...ors));
+    if (policy) userFilters.push(policy);
+    const where = userFilters.length ? and(...userFilters) : undefined;
+
+    if (request.action === "select") {
+      const columns = request.order.map(({ column, ascending }) => {
+        const dbColumn = columnByDatabaseName(table, column);
+        if (!dbColumn) throw new Error(`Unknown column: ${column}`);
+        return ascending ? asc(dbColumn) : desc(dbColumn);
+      });
+      let query: any = db.select().from(table);
+      if (where) query = query.where(where);
+      if (columns.length) query = query.orderBy(...columns);
+      if (request.limit !== undefined) query = query.limit(request.limit);
+      if (request.offset !== undefined) query = query.offset(request.offset);
+      const rawRows = await query;
+      const selection = request.select || "*";
+      const rows = rawRows.map((row: any) => rowToApi(table, row));
+      await attachRelations(request.table, rows, selection, user);
+      const data = rows.map((row: any) => projectRow(request.table, table, row, selection));
+      if (request.single === "single" && data.length !== 1) {
+        res.status(406).json({ data: null, error: { message: "Expected exactly one row." } });
+        return;
+      }
+      if (request.single === "maybeSingle" && data.length > 1) {
+        res.status(406).json({ data: null, error: { message: "Expected at most one row." } });
+        return;
+      }
+      res.json({ data: request.single ? data[0] ?? null : data, error: null });
+      return;
+    }
+
+    const rawValues = request.values === undefined ? [] : Array.isArray(request.values) ? request.values : [request.values];
+    if (request.action === "insert" || request.action === "upsert") {
+      assertWritePolicy(request.table, request.action, rawValues, user);
+      const values = rawValues.map((row) => rowToDatabaseNames(table, row));
+      let query: any = db.insert(table).values(values);
+      if (request.action === "upsert") {
+        const conflictColumns = (request.onConflict || "id").split(",").map((name) => {
+          const column = columnByDatabaseName(table, name.trim());
+          if (!column) throw new Error(`Unknown conflict column: ${name}`);
+          return column;
+        });
+        query = query.onConflictDoUpdate({
+          target: conflictColumns,
+          set: values[0],
+        });
+      }
+      const returned = request.select ? await query.returning() : (await query, null);
+      const data = returned?.map((row: any) => rowToApi(table, row)) ?? null;
+      res.json({ data: data && request.single ? data[0] ?? null : data, error: null });
+      return;
+    }
+
+    if (request.action === "update") {
+      if (!where) {
+        res.status(400).json({ data: null, error: { message: "Updates require a filter." } });
+        return;
+      }
+      assertWritePolicy(request.table, request.action, rawValues, user);
+      const values = rowToDatabaseNames(table, (rawValues[0] ?? {}) as Record<string, unknown>);
+      let query: any = db.update(table).set(values).where(where);
+      const returned = request.select ? await query.returning() : (await query, null);
+      res.json({ data: returned?.map((row: any) => rowToApi(table, row)) ?? null, error: null });
+      return;
+    }
+
+    if (!where) {
+      res.status(400).json({ data: null, error: { message: "Deletes require a filter." } });
+      return;
+    }
+    assertWritePolicy(request.table, request.action, [], user);
+    let query: any = db.delete(table).where(where);
+    const returned = request.select ? await query.returning() : (await query, null);
+    res.json({ data: returned?.map((row: any) => rowToApi(table, row)) ?? null, error: null });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Data request failed.";
+    res.status(message.startsWith("You do not have permission") ? 403 : 400)
+      .json({ data: null, error: { message } });
+  }
+});
+
+export default router;

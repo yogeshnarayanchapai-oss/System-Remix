@@ -466,6 +466,124 @@ export interface TeamMemberUpdate {
   role: TeamMemberUpdateRole;
 }
 
+export interface WalletManagerLoginInput {
+  email: string;
+  /** @minLength 1 */
+  password: string;
+}
+
+export type WalletManagerUserRole =
+  (typeof WalletManagerUserRole)[keyof typeof WalletManagerUserRole];
+
+export const WalletManagerUserRole = {
+  ADMIN: "ADMIN",
+  EDITOR: "EDITOR",
+} as const;
+
+export interface WalletManagerUser {
+  id: string;
+  email: string;
+  role: WalletManagerUserRole;
+  paypalAccountIds: string[];
+  nepaliAccountIds: string[];
+}
+
+export interface WalletManagerLoginResult {
+  token: string;
+  user: WalletManagerUser;
+}
+
+export type WalletManagerDataQueryAction =
+  (typeof WalletManagerDataQueryAction)[keyof typeof WalletManagerDataQueryAction];
+
+export const WalletManagerDataQueryAction = {
+  select: "select",
+  insert: "insert",
+  update: "update",
+  delete: "delete",
+  upsert: "upsert",
+} as const;
+
+/**
+ * @nullable
+ */
+export type WalletManagerDataQuerySingle =
+  | (typeof WalletManagerDataQuerySingle)[keyof typeof WalletManagerDataQuerySingle]
+  | null;
+
+export const WalletManagerDataQuerySingle = {
+  single: "single",
+  maybeSingle: "maybeSingle",
+} as const;
+
+export type WalletManagerFilterOp =
+  (typeof WalletManagerFilterOp)[keyof typeof WalletManagerFilterOp];
+
+export const WalletManagerFilterOp = {
+  eq: "eq",
+  neq: "neq",
+  gt: "gt",
+  gte: "gte",
+  lt: "lt",
+  lte: "lte",
+  in: "in",
+  is: "is",
+  notIs: "notIs",
+  ilike: "ilike",
+} as const;
+
+export interface WalletManagerFilter {
+  column: string;
+  op: WalletManagerFilterOp;
+  value: unknown;
+}
+
+export interface WalletManagerOrder {
+  column: string;
+  ascending: boolean;
+}
+
+export interface WalletManagerDataRow {
+  [key: string]: unknown;
+}
+
+export interface WalletManagerDataQuery {
+  table: string;
+  action: WalletManagerDataQueryAction;
+  select?: string;
+  filters?: WalletManagerFilter[];
+  orFilters?: WalletManagerFilter[];
+  order?: WalletManagerOrder[];
+  limit?: number;
+  offset?: number;
+  values?: WalletManagerDataRow | WalletManagerDataRow[];
+  onConflict?: string;
+  /** @nullable */
+  single?: WalletManagerDataQuerySingle;
+}
+
+/**
+ * @nullable
+ */
+export type WalletManagerDataResultError = { [key: string]: unknown } | null;
+
+export interface WalletManagerDataResult {
+  data: WalletManagerDataRow[] | WalletManagerDataRow | string | number | null;
+  /** @nullable */
+  error: WalletManagerDataResultError;
+}
+
+export type WalletManagerRpcInputArgs = { [key: string]: unknown };
+
+export interface WalletManagerRpcInput {
+  name: string;
+  args: WalletManagerRpcInputArgs;
+}
+
+export interface WalletManagerFunctionInput {
+  [key: string]: unknown;
+}
+
 export type ListConversationsParams = {
   pageId?: string;
   status?: string;

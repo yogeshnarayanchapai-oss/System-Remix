@@ -10,6 +10,10 @@ import dashboardRouter from "./dashboard";
 import reportsRouter from "./reports";
 import settingsRouter from "./settings";
 import teamRouter from "./team";
+import walletManagerAuthRouter from "./walletmanager-auth";
+import walletManagerDataRouter from "./walletmanager-data";
+import walletManagerRpcRouter from "./walletmanager-rpc";
+import walletManagerFunctionsRouter from "./walletmanager-functions";
 
 const router: IRouter = Router();
 
@@ -24,5 +28,9 @@ router.use(dashboardRouter);
 router.use(reportsRouter);
 router.use(settingsRouter);
 router.use(teamRouter);
+router.use(walletManagerAuthRouter);
+router.use(walletManagerDataRouter);
+router.use(walletManagerRpcRouter);
+router.use(walletManagerFunctionsRouter);
 
 export default router;

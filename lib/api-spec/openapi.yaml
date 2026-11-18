@@ -38,6 +38,8 @@ tags:
     description: Team management
   - name: admin
     description: Platform admin
+  - name: walletmanager
+    description: Wallet Manager data and access
 
 paths:
   /healthz:
@@ -52,6 +54,111 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /walletmanager/auth/login:
+    post:
+      operationId: walletManagerLogin
+      tags: [auth]
+      summary: Sign in to Wallet Manager
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WalletManagerLoginInput"
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WalletManagerLoginResult"
+        "401":
+          description: Invalid credentials
+  /walletmanager/auth/me:
+    get:
+      operationId: walletManagerMe
+      tags: [auth]
+      summary: Get the current Wallet Manager user and permissions
+      responses:
+        "200":
+          description: Current Wallet Manager user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WalletManagerUser"
+        "401":
+          description: Unauthorized
+  /walletmanager/auth/logout:
+    post:
+      operationId: walletManagerLogout
+      tags: [auth]
+      summary: Sign out from Wallet Manager
+      responses:
+        "200":
+          description: Signed out
+  /walletmanager/data:
+    post:
+      operationId: walletManagerData
+      tags: [walletmanager]
+      summary: Query Wallet Manager data with server-enforced wallet access
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WalletManagerDataQuery"
+      responses:
+        "200":
+          description: Query result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WalletManagerDataResult"
+        "401":
+          description: Unauthorized
+  /walletmanager/rpc:
+    post:
+      operationId: walletManagerRpc
+      tags: [walletmanager]
+      summary: Call a supported Wallet Manager operation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WalletManagerRpcInput"
+      responses:
+        "200":
+          description: Operation result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WalletManagerDataResult"
+  /walletmanager/functions/{name}:
+    post:
+      operationId: walletManagerFunction
+      tags: [walletmanager]
+      summary: Call a Wallet Manager server function
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WalletManagerFunctionInput"
+      responses:
+        "200":
+          description: Function result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WalletManagerDataResult"
 
   # ─── AUTH ────────────────────────────────────────────────────────────────
   /auth/me:
@@ -1613,3 +1720,141 @@ components:
         role:
           type: string
           enum: [admin, manager, agent]
+
+    WalletManagerLoginInput:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+
+    WalletManagerUser:
+      type: object
+      required: [id, email, role, paypalAccountIds, nepaliAccountIds]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [ADMIN, EDITOR]
+        paypalAccountIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        nepaliAccountIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    WalletManagerLoginResult:
+      type: object
+      required: [token, user]
+      properties:
+        token:
+          type: string
+        user:
+          $ref: "#/components/schemas/WalletManagerUser"
+
+    WalletManagerDataQuery:
+      type: object
+      required: [table, action]
+      properties:
+        table:
+          type: string
+        action:
+          type: string
+          enum: [select, insert, update, delete, upsert]
+        select:
+          type: string
+        filters:
+          type: array
+          items:
+            $ref: "#/components/schemas/WalletManagerFilter"
+        orFilters:
+          type: array
+          items:
+            $ref: "#/components/schemas/WalletManagerFilter"
+        order:
+          type: array
+          items:
+            $ref: "#/components/schemas/WalletManagerOrder"
+        limit:
+          type: integer
+        offset:
+          type: integer
+        values:
+          oneOf:
+            - $ref: "#/components/schemas/WalletManagerDataRow"
+            - type: array
+              items:
+                $ref: "#/components/schemas/WalletManagerDataRow"
+        onConflict:
+          type: string
+        single:
+          type: ["string", "null"]
+          enum: [single, maybeSingle, null]
+
+    WalletManagerFilter:
+      type: object
+      required: [column, op, value]
+      properties:
+        column:
+          type: string
+        op:
+          type: string
+          enum: [eq, neq, gt, gte, lt, lte, in, is, notIs, ilike]
+        value: {}
+
+    WalletManagerOrder:
+      type: object
+      required: [column, ascending]
+      properties:
+        column:
+          type: string
+        ascending:
+          type: boolean
+
+    WalletManagerDataResult:
+      type: object
+      required: [data, error]
+      properties:
+        data:
+          oneOf:
+            - type: array
+              items:
+                $ref: "#/components/schemas/WalletManagerDataRow"
+            - $ref: "#/components/schemas/WalletManagerDataRow"
+            - type: string
+            - type: number
+            - type: "null"
+        error:
+          type: ["object", "null"]
+
+    WalletManagerDataRow:
+      type: object
+      additionalProperties: true
+
+    WalletManagerRpcInput:
+      type: object
+      required: [name, args]
+      properties:
+        name:
+          type: string
+        args:
+          type: object
+          additionalProperties: true
+
+    WalletManagerFunctionInput:
+      type: object
+      additionalProperties: true
+

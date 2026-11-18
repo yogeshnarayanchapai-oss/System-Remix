@@ -15,6 +15,163 @@ export const HealthCheckResponse = zod.object({
 });
 
 /**
+ * @summary Sign in to Wallet Manager
+ */
+
+export const WalletManagerLoginBody = zod.object({
+  email: zod.string().email(),
+  password: zod.string().min(1),
+});
+
+export const WalletManagerLoginResponse = zod.object({
+  token: zod.string(),
+  user: zod.object({
+    id: zod.string().uuid(),
+    email: zod.string().email(),
+    role: zod.enum(["ADMIN", "EDITOR"]),
+    paypalAccountIds: zod.array(zod.string().uuid()),
+    nepaliAccountIds: zod.array(zod.string().uuid()),
+  }),
+});
+
+/**
+ * @summary Get the current Wallet Manager user and permissions
+ */
+export const WalletManagerMeResponse = zod.object({
+  id: zod.string().uuid(),
+  email: zod.string().email(),
+  role: zod.enum(["ADMIN", "EDITOR"]),
+  paypalAccountIds: zod.array(zod.string().uuid()),
+  nepaliAccountIds: zod.array(zod.string().uuid()),
+});
+
+/**
+ * @summary Query Wallet Manager data with server-enforced wallet access
+ */
+export const WalletManagerDataBody = zod.object({
+  table: zod.string(),
+  action: zod.enum(["select", "insert", "update", "delete", "upsert"]),
+  select: zod.string().optional(),
+  filters: zod
+    .array(
+      zod.object({
+        column: zod.string(),
+        op: zod.enum([
+          "eq",
+          "neq",
+          "gt",
+          "gte",
+          "lt",
+          "lte",
+          "in",
+          "is",
+          "notIs",
+          "ilike",
+        ]),
+        value: zod.unknown(),
+      }),
+    )
+    .optional(),
+  orFilters: zod
+    .array(
+      zod.object({
+        column: zod.string(),
+        op: zod.enum([
+          "eq",
+          "neq",
+          "gt",
+          "gte",
+          "lt",
+          "lte",
+          "in",
+          "is",
+          "notIs",
+          "ilike",
+        ]),
+        value: zod.unknown(),
+      }),
+    )
+    .optional(),
+  order: zod
+    .array(
+      zod.object({
+        column: zod.string(),
+        ascending: zod.boolean(),
+      }),
+    )
+    .optional(),
+  limit: zod.number().optional(),
+  offset: zod.number().optional(),
+  values: zod
+    .union([
+      zod.record(zod.string(), zod.unknown()),
+      zod.array(zod.record(zod.string(), zod.unknown())),
+    ])
+    .optional(),
+  onConflict: zod.string().optional(),
+  single: zod
+    .union([
+      zod.literal("single"),
+      zod.literal("maybeSingle"),
+      zod.literal(null),
+    ])
+    .nullish(),
+});
+
+export const WalletManagerDataResponse = zod.object({
+  data: zod.union([
+    zod.array(zod.record(zod.string(), zod.unknown())),
+    zod.record(zod.string(), zod.unknown()),
+    zod.string(),
+    zod.number(),
+    zod.null(),
+  ]),
+  error: zod.object({}).passthrough().nullable(),
+});
+
+/**
+ * @summary Call a supported Wallet Manager operation
+ */
+export const WalletManagerRpcBody = zod.object({
+  name: zod.string(),
+  args: zod.record(zod.string(), zod.unknown()),
+});
+
+export const WalletManagerRpcResponse = zod.object({
+  data: zod.union([
+    zod.array(zod.record(zod.string(), zod.unknown())),
+    zod.record(zod.string(), zod.unknown()),
+    zod.string(),
+    zod.number(),
+    zod.null(),
+  ]),
+  error: zod.object({}).passthrough().nullable(),
+});
+
+/**
+ * @summary Call a Wallet Manager server function
+ */
+export const WalletManagerFunctionParams = zod.object({
+  name: zod.coerce.string(),
+});
+
+export const WalletManagerFunctionBody = zod.record(
+  zod.string(),
+  zod.unknown(),
+);
+
+export const WalletManagerFunctionResponse = zod.object({
+  data: zod.union([
+    zod.array(zod.record(zod.string(), zod.unknown())),
+    zod.record(zod.string(), zod.unknown()),
+    zod.string(),
+    zod.number(),
+    zod.null(),
+  ]),
+  error: zod.object({}).passthrough().nullable(),
+});
+
+/**
  * @summary Get current user profile
  */
 export const GetMeResponse = zod.object({

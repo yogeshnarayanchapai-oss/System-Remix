@@ -58,29 +58,12 @@ export function ActiveEmailSearch() {
     setResult(null);
 
     try {
-      // Use fetch directly since invoke doesn't support query params
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-      const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-      
-      const response = await fetch(
-        `${supabaseUrl}/functions/v1/active-email-status?email=${encodeURIComponent(trimmedEmail)}`,
-        {
-          method: 'GET',
-          headers: {
-            'apikey': supabaseKey,
-            'Content-Type': 'application/json',
-          },
-        }
+      const { data: responseData, error: requestError } = await supabase.functions.invoke(
+        'active-email-status',
+        { body: { email: trimmedEmail } },
       );
-
-      const responseData = await response.json();
-
-      if (!response.ok) {
-        if (response.status === 400) {
-          setError(responseData.error || 'Invalid email');
-        } else {
-          setError('Could not check status. Try again.');
-        }
+      if (requestError) {
+        setError(requestError.message || 'Could not check status. Try again.');
         return;
       }
 

@@ -33,6 +33,7 @@ export const walletAuthUsers = pgTable("wm_auth_users", {
   id: uuid("id").primaryKey(),
   email: text("email"),
   passwordHash: text("password_hash"),
+  isActive: boolean("is_active").notNull().default(true),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });

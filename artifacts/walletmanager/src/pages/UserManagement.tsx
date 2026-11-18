@@ -146,57 +146,14 @@ export default function UserManagement({ embedded = false }: UserManagementProps
   const { data: userManagementData, isLoading, isError, error } = useQuery({
     queryKey: ['users-with-roles'],
     queryFn: async (): Promise<{ users: UserWithRole[]; walletAccessReady: boolean; walletAccessError: string | null }> => {
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      // Get auth users from edge function
-      const response = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-user-management`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${session?.access_token}`,
-          },
-          body: JSON.stringify({ action: 'get_users' }),
-        }
-      );
-
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || 'Failed to fetch users');
-      }
-
-      const { users: authUsers } = await response.json();
-
-      // Get user roles
-      const { data: roles, error: rolesError } = await supabase
-        .from('user_roles')
-        .select('*');
-      
-      if (rolesError) throw rolesError;
-      const { data: accessRows, error: accessError } = await (supabase as any)
-        .from('user_account_access')
-        .select('user_id, paypal_account_id, nepali_account_id');
-
-      // Combine the data
-      const usersWithRoles: UserWithRole[] = authUsers.map((user: any) => {
-        const roleEntry = roles?.find(r => r.user_id === user.id);
-        const userAccess = (accessRows || []).filter((row: any) => row.user_id === user.id);
-        return {
-          user_id: user.id,
-          email: user.email,
-          role: (roleEntry?.role || 'EDITOR') as AppRole,
-          created_at: user.created_at,
-          is_active: !user.banned_until || new Date(user.banned_until) < new Date(),
-          paypalAccountIds: userAccess.flatMap((row: any) => row.paypal_account_id ? [row.paypal_account_id] : []),
-          nepaliAccountIds: userAccess.flatMap((row: any) => row.nepali_account_id ? [row.nepali_account_id] : []),
-        };
+      const { data, error } = await supabase.functions.invoke('admin-user-management', {
+        body: { action: 'get_users' },
       });
-
+      if (error) throw error;
       return {
-        users: usersWithRoles,
-        walletAccessReady: !accessError,
-        walletAccessError: accessError?.message || null,
+        users: (data?.users || []) as UserWithRole[],
+        walletAccessReady: true,
+        walletAccessError: null,
       };
     },
   });
@@ -244,26 +201,11 @@ export default function UserManagement({ embedded = false }: UserManagementProps
   // Create user mutation
   const createUserMutation = useMutation({
     mutationFn: async ({ email, password, role }: { email: string; password: string; role: AppRole }) => {
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      const response = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-user-management`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${session?.access_token}`,
-          },
-          body: JSON.stringify({ action: 'create_user', email, password, role }),
-        }
-      );
-
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || 'Failed to create user');
-      }
-
-      return response.json();
+      const { data, error } = await supabase.functions.invoke('admin-user-management', {
+        body: { action: 'create_user', email, password, role },
+      });
+      if (error) throw error;
+      return data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['users-with-roles'] });
@@ -281,26 +223,11 @@ export default function UserManagement({ embedded = false }: UserManagementProps
   // Update password mutation
   const updatePasswordMutation = useMutation({
     mutationFn: async ({ userId, password }: { userId: string; password: string }) => {
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      const response = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-user-management`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${session?.access_token}`,
-          },
-          body: JSON.stringify({ action: 'update_password', user_id: userId, password }),
-        }
-      );
-
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || 'Failed to update password');
-      }
-
-      return response.json();
+      const { data, error } = await supabase.functions.invoke('admin-user-management', {
+        body: { action: 'update_password', user_id: userId, password },
+      });
+      if (error) throw error;
+      return data;
     },
     onSuccess: () => {
       toast.success('Password updated successfully');
@@ -315,26 +242,11 @@ export default function UserManagement({ embedded = false }: UserManagementProps
   // Toggle user status mutation
   const toggleStatusMutation = useMutation({
     mutationFn: async ({ userId, isActive }: { userId: string; isActive: boolean }) => {
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      const response = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-user-management`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${session?.access_token}`,
-          },
-          body: JSON.stringify({ action: 'toggle_user_status', user_id: userId, is_active: isActive }),
-        }
-      );
-
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || 'Failed to update user status');
-      }
-
-      return response.json();
+      const { data, error } = await supabase.functions.invoke('admin-user-management', {
+        body: { action: 'toggle_user_status', user_id: userId, is_active: isActive },
+      });
+      if (error) throw error;
+      return data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['users-with-roles'] });

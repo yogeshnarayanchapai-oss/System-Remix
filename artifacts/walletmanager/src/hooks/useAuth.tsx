@@ -33,13 +33,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(session);
         setUser(session?.user ?? null);
         setLoading(false);
-
-        // Create user profile if new user
-        if (event === 'SIGNED_IN' && session?.user) {
-          setTimeout(() => {
-            createUserProfile(session.user);
-          }, 0);
-        }
       }
     );
 
@@ -52,24 +45,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => subscription.unsubscribe();
   }, []);
-
-  const createUserProfile = async (user: User) => {
-    try {
-      const { error } = await supabase
-        .from('users')
-        .upsert({
-          id: user.id,
-          email: user.email!,
-          role: 'ADMIN',
-        }, { onConflict: 'id' });
-
-      if (error && !error.message.includes('duplicate')) {
-        console.error('Error creating user profile:', error);
-      }
-    } catch (err) {
-      console.error('Error in createUserProfile:', err);
-    }
-  };
 
   const signIn = async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({ email, password });

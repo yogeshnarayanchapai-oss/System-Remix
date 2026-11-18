@@ -55,6 +55,13 @@ import type {
   TeamMemberInvite,
   TeamMemberUpdate,
   UserProfile,
+  WalletManagerDataQuery,
+  WalletManagerDataResult,
+  WalletManagerFunctionInput,
+  WalletManagerLoginInput,
+  WalletManagerLoginResult,
+  WalletManagerRpcInput,
+  WalletManagerUser,
 } from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
@@ -140,6 +147,511 @@ export function useHealthCheck<
 
   return { ...query, queryKey: queryOptions.queryKey };
 }
+
+/**
+ * @summary Sign in to Wallet Manager
+ */
+export const getWalletManagerLoginUrl = () => {
+  return `/api/walletmanager/auth/login`;
+};
+
+export const walletManagerLogin = async (
+  walletManagerLoginInput: WalletManagerLoginInput,
+  options?: RequestInit,
+): Promise<WalletManagerLoginResult> => {
+  return customFetch<WalletManagerLoginResult>(getWalletManagerLoginUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(walletManagerLoginInput),
+  });
+};
+
+export const getWalletManagerLoginMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof walletManagerLogin>>,
+    TError,
+    { data: BodyType<WalletManagerLoginInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof walletManagerLogin>>,
+  TError,
+  { data: BodyType<WalletManagerLoginInput> },
+  TContext
+> => {
+  const mutationKey = ["walletManagerLogin"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof walletManagerLogin>>,
+    { data: BodyType<WalletManagerLoginInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return walletManagerLogin(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type WalletManagerLoginMutationResult = NonNullable<
+  Awaited<ReturnType<typeof walletManagerLogin>>
+>;
+export type WalletManagerLoginMutationBody = BodyType<WalletManagerLoginInput>;
+export type WalletManagerLoginMutationError = ErrorType<void>;
+
+/**
+ * @summary Sign in to Wallet Manager
+ */
+export const useWalletManagerLogin = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof walletManagerLogin>>,
+    TError,
+    { data: BodyType<WalletManagerLoginInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof walletManagerLogin>>,
+  TError,
+  { data: BodyType<WalletManagerLoginInput> },
+  TContext
+> => {
+  return useMutation(getWalletManagerLoginMutationOptions(options));
+};
+
+/**
+ * @summary Get the current Wallet Manager user and permissions
+ */
+export const getWalletManagerMeUrl = () => {
+  return `/api/walletmanager/auth/me`;
+};
+
+export const walletManagerMe = async (
+  options?: RequestInit,
+): Promise<WalletManagerUser> => {
+  return customFetch<WalletManagerUser>(getWalletManagerMeUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getWalletManagerMeQueryKey = () => {
+  return [`/api/walletmanager/auth/me`] as const;
+};
+
+export const getWalletManagerMeQueryOptions = <
+  TData = Awaited<ReturnType<typeof walletManagerMe>>,
+  TError = ErrorType<void>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof walletManagerMe>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getWalletManagerMeQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof walletManagerMe>>> = ({
+    signal,
+  }) => walletManagerMe({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof walletManagerMe>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type WalletManagerMeQueryResult = NonNullable<
+  Awaited<ReturnType<typeof walletManagerMe>>
+>;
+export type WalletManagerMeQueryError = ErrorType<void>;
+
+/**
+ * @summary Get the current Wallet Manager user and permissions
+ */
+
+export function useWalletManagerMe<
+  TData = Awaited<ReturnType<typeof walletManagerMe>>,
+  TError = ErrorType<void>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof walletManagerMe>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getWalletManagerMeQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Sign out from Wallet Manager
+ */
+export const getWalletManagerLogoutUrl = () => {
+  return `/api/walletmanager/auth/logout`;
+};
+
+export const walletManagerLogout = async (
+  options?: RequestInit,
+): Promise<void> => {
+  return customFetch<void>(getWalletManagerLogoutUrl(), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getWalletManagerLogoutMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof walletManagerLogout>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof walletManagerLogout>>,
+  TError,
+  void,
+  TContext
+> => {
+  const mutationKey = ["walletManagerLogout"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof walletManagerLogout>>,
+    void
+  > = () => {
+    return walletManagerLogout(requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type WalletManagerLogoutMutationResult = NonNullable<
+  Awaited<ReturnType<typeof walletManagerLogout>>
+>;
+
+export type WalletManagerLogoutMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Sign out from Wallet Manager
+ */
+export const useWalletManagerLogout = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof walletManagerLogout>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof walletManagerLogout>>,
+  TError,
+  void,
+  TContext
+> => {
+  return useMutation(getWalletManagerLogoutMutationOptions(options));
+};
+
+/**
+ * @summary Query Wallet Manager data with server-enforced wallet access
+ */
+export const getWalletManagerDataUrl = () => {
+  return `/api/walletmanager/data`;
+};
+
+export const walletManagerData = async (
+  walletManagerDataQuery: WalletManagerDataQuery,
+  options?: RequestInit,
+): Promise<WalletManagerDataResult> => {
+  return customFetch<WalletManagerDataResult>(getWalletManagerDataUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(walletManagerDataQuery),
+  });
+};
+
+export const getWalletManagerDataMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof walletManagerData>>,
+    TError,
+    { data: BodyType<WalletManagerDataQuery> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof walletManagerData>>,
+  TError,
+  { data: BodyType<WalletManagerDataQuery> },
+  TContext
+> => {
+  const mutationKey = ["walletManagerData"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof walletManagerData>>,
+    { data: BodyType<WalletManagerDataQuery> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return walletManagerData(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type WalletManagerDataMutationResult = NonNullable<
+  Awaited<ReturnType<typeof walletManagerData>>
+>;
+export type WalletManagerDataMutationBody = BodyType<WalletManagerDataQuery>;
+export type WalletManagerDataMutationError = ErrorType<void>;
+
+/**
+ * @summary Query Wallet Manager data with server-enforced wallet access
+ */
+export const useWalletManagerData = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof walletManagerData>>,
+    TError,
+    { data: BodyType<WalletManagerDataQuery> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof walletManagerData>>,
+  TError,
+  { data: BodyType<WalletManagerDataQuery> },
+  TContext
+> => {
+  return useMutation(getWalletManagerDataMutationOptions(options));
+};
+
+/**
+ * @summary Call a supported Wallet Manager operation
+ */
+export const getWalletManagerRpcUrl = () => {
+  return `/api/walletmanager/rpc`;
+};
+
+export const walletManagerRpc = async (
+  walletManagerRpcInput: WalletManagerRpcInput,
+  options?: RequestInit,
+): Promise<WalletManagerDataResult> => {
+  return customFetch<WalletManagerDataResult>(getWalletManagerRpcUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(walletManagerRpcInput),
+  });
+};
+
+export const getWalletManagerRpcMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof walletManagerRpc>>,
+    TError,
+    { data: BodyType<WalletManagerRpcInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof walletManagerRpc>>,
+  TError,
+  { data: BodyType<WalletManagerRpcInput> },
+  TContext
+> => {
+  const mutationKey = ["walletManagerRpc"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof walletManagerRpc>>,
+    { data: BodyType<WalletManagerRpcInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return walletManagerRpc(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type WalletManagerRpcMutationResult = NonNullable<
+  Awaited<ReturnType<typeof walletManagerRpc>>
+>;
+export type WalletManagerRpcMutationBody = BodyType<WalletManagerRpcInput>;
+export type WalletManagerRpcMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Call a supported Wallet Manager operation
+ */
+export const useWalletManagerRpc = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof walletManagerRpc>>,
+    TError,
+    { data: BodyType<WalletManagerRpcInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof walletManagerRpc>>,
+  TError,
+  { data: BodyType<WalletManagerRpcInput> },
+  TContext
+> => {
+  return useMutation(getWalletManagerRpcMutationOptions(options));
+};
+
+/**
+ * @summary Call a Wallet Manager server function
+ */
+export const getWalletManagerFunctionUrl = (name: string) => {
+  return `/api/walletmanager/functions/${name}`;
+};
+
+export const walletManagerFunction = async (
+  name: string,
+  walletManagerFunctionInput: WalletManagerFunctionInput,
+  options?: RequestInit,
+): Promise<WalletManagerDataResult> => {
+  return customFetch<WalletManagerDataResult>(
+    getWalletManagerFunctionUrl(name),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(walletManagerFunctionInput),
+    },
+  );
+};
+
+export const getWalletManagerFunctionMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof walletManagerFunction>>,
+    TError,
+    { name: string; data: BodyType<WalletManagerFunctionInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof walletManagerFunction>>,
+  TError,
+  { name: string; data: BodyType<WalletManagerFunctionInput> },
+  TContext
+> => {
+  const mutationKey = ["walletManagerFunction"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof walletManagerFunction>>,
+    { name: string; data: BodyType<WalletManagerFunctionInput> }
+  > = (props) => {
+    const { name, data } = props ?? {};
+
+    return walletManagerFunction(name, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type WalletManagerFunctionMutationResult = NonNullable<
+  Awaited<ReturnType<typeof walletManagerFunction>>
+>;
+export type WalletManagerFunctionMutationBody =
+  BodyType<WalletManagerFunctionInput>;
+export type WalletManagerFunctionMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Call a Wallet Manager server function
+ */
+export const useWalletManagerFunction = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof walletManagerFunction>>,
+    TError,
+    { name: string; data: BodyType<WalletManagerFunctionInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof walletManagerFunction>>,
+  TError,
+  { name: string; data: BodyType<WalletManagerFunctionInput> },
+  TContext
+> => {
+  return useMutation(getWalletManagerFunctionMutationOptions(options));
+};
 
 /**
  * @summary Get current user profile
