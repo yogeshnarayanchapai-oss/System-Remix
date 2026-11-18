@@ -175,11 +175,11 @@ function readPolicy(tableName: string, user: WalletManagerUser): any | null {
     case "user_account_access": return eq(walletUserAccountAccess.userId, user.id);
     case "user_roles": return eq(walletUserRoles.userId, user.id);
     case "users": return eq(walletUsers.id, user.id);
+    case "user_activity_logs": return eq(walletUserActivityLogs.userId, user.id);
     case "access_logs":
     case "active_accounts":
     case "otp_sessions":
     case "party_sessions":
-    case "user_activity_logs":
       return sql`false`;
     default: return null;
   }
@@ -211,10 +211,14 @@ function assertWritePolicy(
   if (user.role === "ADMIN") return;
   const denied = () => { throw new Error("You do not have permission to change this data."); };
   if (["paypal_accounts", "paypal_emails", "nepali_accounts", "user_account_access", "user_roles", "users",
-    "access_logs", "active_accounts", "otp_sessions", "party_sessions", "user_activity_logs"].includes(tableName)) denied();
+    "access_logs", "active_accounts", "otp_sessions", "party_sessions"].includes(tableName)) denied();
 
   const hasUsd = (id: unknown) => typeof id === "string" && user.paypalAccountIds.includes(id);
   const hasNpr = (id: unknown) => typeof id === "string" && user.nepaliAccountIds.includes(id);
+  if (tableName === "user_activity_logs") {
+    if (action === "insert" && values.every((row) => row.user_id === user.id)) return;
+    denied();
+  }
   for (const row of values) {
     if (tableName === "transactions" && row.paypal_account_id !== undefined && !hasUsd(row.paypal_account_id)) denied();
     if (tableName === "wallet_transfers") {
@@ -222,7 +226,10 @@ function assertWritePolicy(
       if (row.from_wallet_id !== undefined && !hasUsd(row.from_wallet_id)) denied();
       if (row.to_wallet_id !== undefined && !hasUsd(row.to_wallet_id)) denied();
     }
-    if (tableName === "party_transactions" && row.nepali_account_id !== undefined && !hasNpr(row.nepali_account_id)) denied();
+     if (tableName === "party_transactions") {
+       if (action === "insert" && !hasNpr(row.nepali_account_id)) denied();
+       if (row.nepali_account_id !== undefined && !hasNpr(row.nepali_account_id)) denied();
+     }
     if (tableName === "nepali_account_ledger") {
       if (row.nepali_account_id !== undefined && !hasNpr(row.nepali_account_id)) denied();
       if (row.source_type === "TRANSFER") denied();
@@ -402,7 +409,11 @@ async function attachRelations(
     const policy = readPolicy(config.table, user);
     const where = keys.length ? inArray(columnByDatabaseName(relatedTable, config.foreign), keys) : sql`false`;
     const relatedRows = await db.select().from(relatedTable).where(policy ? and(where, policy) : where);
-    const byId = new Map(relatedRows.map((row: any) => [rowToApi(relatedTable, row)[config.foreign], rowToApi(relatedTable, row)]));
+    const byId = new Map(relatedRows.map((row: any) => {
+      const mapped = rowToApi(relatedTable, row);
+      if (config.table === "parties" && user.role !== "ADMIN") delete mapped.secret_code;
+      return [mapped[config.foreign], mapped];
+    }));
     for (const row of rows) {
       const related = byId.get(row[config.local] as string);
       if (!related) {
@@ -488,7 +499,11 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
       if (request.offset !== undefined) query = query.offset(request.offset);
       const rawRows = await query;
       const selection = request.select || "*";
-      const rows = rawRows.map((row: any) => rowToApi(table, row));
+       const rows = rawRows.map((row: any) => {
+         const mapped = rowToApi(table, row);
+         if (request.table === "parties" && user.role !== "ADMIN") delete mapped.secret_code;
+         return mapped;
+       });
       await attachRelations(request.table, rows, selection, user);
       const data = rows.map((row: any) => projectRow(request.table, table, row, selection));
       if (request.single === "single" && data.length !== 1) {

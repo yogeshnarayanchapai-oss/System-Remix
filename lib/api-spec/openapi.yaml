@@ -1857,4 +1857,3 @@ components:
     WalletManagerFunctionInput:
       type: object
       additionalProperties: true
-
