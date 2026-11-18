@@ -363,14 +363,27 @@ function splitSelection(selection: string): string[] {
   return parts;
 }
 
+function parseRelationSelection(raw: string): { alias: string; table: string; foreignKey?: string; inner: string } {
+  const open = raw.indexOf("(");
+  if (open < 0 || !raw.endsWith(")")) throw new Error("Invalid relation selection.");
+  const header = raw.slice(0, open).trim();
+  const inner = raw.slice(open + 1, -1).trim();
+  const colon = header.indexOf(":");
+  const alias = (colon < 0 ? header.split("!")[0] : header.slice(0, colon)).trim();
+  const relation = (colon < 0 ? header : header.slice(colon + 1)).trim();
+  const [table, foreignKey] = relation.split("!", 2);
+  if (!alias || !table) throw new Error("Invalid relation selection.");
+  return { alias, table: table.trim(), foreignKey: foreignKey?.trim(), inner };
+}
+
 function projectRow(tableName: string, table: any, row: Record<string, unknown>, selection: string): Record<string, unknown> {
   const fields = splitSelection(selection);
   if (fields.includes("*")) return row;
   const output: Record<string, unknown> = {};
   for (const field of fields) {
     if (field.includes("(")) {
-      const relation = field.slice(0, field.indexOf("(")).trim();
-      if (relation in row) output[relation] = row[relation];
+      const relation = parseRelationSelection(field);
+      if (relation.alias in row) output[relation.alias] = row[relation.alias];
       continue;
     }
     const [alias, name] = field.includes(":") ? field.split(":", 2) : [field, field];
@@ -386,11 +399,17 @@ async function attachRelations(
   selection: string,
   user: WalletManagerUser,
 ): Promise<void> {
-  const relations: Record<string, Record<string, { table: string; local: string; foreign: string }>> = {
+  const relations: Record<string, Record<string, {
+    table: string;
+    local: string;
+    foreign: string;
+    foreignKey?: string;
+  }>> = {
     paypal_emails: {
       paypal_accounts: { table: "paypal_accounts", local: "paypal_account_id", foreign: "id" },
     },
     transactions: {
+      parties: { table: "parties", local: "party_id", foreign: "id" },
       paypal_emails: { table: "paypal_emails", local: "paypal_email_id", foreign: "id" },
       paypal_accounts: { table: "paypal_accounts", local: "paypal_account_id", foreign: "id" },
     },
@@ -398,12 +417,29 @@ async function attachRelations(
       parties: { table: "parties", local: "party_id", foreign: "id" },
       nepali_accounts: { table: "nepali_accounts", local: "nepali_account_id", foreign: "id" },
     },
+    wallet_transfers: {
+      from_wallet: {
+        table: "paypal_accounts",
+        local: "from_wallet_id",
+        foreign: "id",
+        foreignKey: "wallet_transfers_from_wallet_id_fkey",
+      },
+      to_wallet: {
+        table: "paypal_accounts",
+        local: "to_wallet_id",
+        foreign: "id",
+        foreignKey: "wallet_transfers_to_wallet_id_fkey",
+      },
+    },
   };
   const requested = splitSelection(selection).filter((field) => field.includes("("));
   for (const raw of requested) {
-    const relation = raw.slice(0, raw.indexOf("(")).trim();
-    const config = relations[tableName]?.[relation];
-    if (!config) throw new Error(`Unsupported relation: ${relation}`);
+    const relation = parseRelationSelection(raw);
+    const config = relations[tableName]?.[relation.alias];
+    if (!config || config.table !== relation.table ||
+        (config.foreignKey && relation.foreignKey !== config.foreignKey)) {
+      throw new Error(`Unsupported relation: ${relation.alias}`);
+    }
     const relatedTable = tableMap[config.table];
     const keys = [...new Set(rows.map((row) => row[config.local]).filter((value): value is string => typeof value === "string"))];
     const policy = readPolicy(config.table, user);
@@ -417,12 +453,11 @@ async function attachRelations(
     for (const row of rows) {
       const related = byId.get(row[config.local] as string);
       if (!related) {
-        row[relation] = null;
+        row[relation.alias] = null;
         continue;
       }
-      const inner = raw.slice(raw.indexOf("(") + 1, -1).trim();
-      row[relation] = inner === "*" ? related : Object.fromEntries(
-        splitSelection(inner).map((field) => [field, related[field]]),
+      row[relation.alias] = relation.inner === "*" ? related : Object.fromEntries(
+        splitSelection(relation.inner).map((field) => [field, related[field]]),
       );
     }
   }
