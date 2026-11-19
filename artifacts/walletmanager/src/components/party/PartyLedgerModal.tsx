@@ -37,6 +37,7 @@ import {
   PartyEntryType 
 } from '@/hooks/usePartyTransactions';
 import { useDeleteTransaction } from '@/hooks/useTransactions';
+import { usePartyBalanceSummary } from '@/hooks/useDashboard';
 import { formatNPR, formatDate } from '@/lib/format';
 import { supabase } from '@/integrations/supabase/client';
 
@@ -89,6 +90,8 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
   const [customToDate, setCustomToDate] = useState(format(new Date(), 'yyyy-MM-dd'));
 
   const { data: transactions, isLoading } = usePartyTransactions(party?.id);
+  const { data: globalPartySummaries } = usePartyBalanceSummary();
+  const globalPartySummary = globalPartySummaries?.find((item) => item.id === party?.id);
   const createEntry = useCreatePartyTransaction();
   const deleteEntry = useDeletePartyTransaction();
   const updateEntry = useUpdatePartyTransaction();
@@ -115,31 +118,13 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
     });
   }, [transactions, dateFilter, customFromDate, customToDate]);
 
-  // Calculate ALL-TIME totals from ALL party_transactions (not filtered by date)
-  // This ensures summary cards always match the Dashboard's party summary
-  // OUTGOING = लिनुपर्ने (Receivable), INCOMING = दिनुपर्ने (Payable)
-  const summary = useMemo(() => {
-    if (!transactions?.length) return { receivable: 0, payable: 0, net: 0 };
-    
-    let totalOutgoing = 0;
-    let totalIncoming = 0;
-
-    transactions.forEach(entry => {
-      if (entry.entry_type === 'OUTGOING') {
-        totalOutgoing += entry.amount_npr;
-      } else if (entry.entry_type === 'INCOMING') {
-        totalIncoming += entry.amount_npr;
-      }
-    });
-
-    const net = totalOutgoing - totalIncoming;
-
-    return {
-      receivable: net > 0 ? net : 0,
-      payable: net < 0 ? Math.abs(net) : 0,
-      net,
-    };
-  }, [transactions]);
+  // Balance cards and total counts are global aggregates for every role.
+  // The ledger rows below remain limited to the current user's account access.
+  const summary = {
+    receivable: globalPartySummary?.receivable ?? 0,
+    payable: globalPartySummary?.payable ?? 0,
+    net: globalPartySummary?.net ?? 0,
+  };
 
   // Auto-set entry type when opening new entry dialog based on party status
   // If payable (दिनुपर्ने) → default OUTGOING, if receivable (लिनुपर्ने) → default INCOMING
@@ -363,7 +348,7 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
           )}
           
           <span className="text-xs text-muted-foreground ml-auto">
-            {filteredTransactions.length} entries
+            {globalPartySummary?.unsettled_count.toLocaleString() ?? '—'} total entries · {filteredTransactions.length} shown
           </span>
         </div>
 
