@@ -131,7 +131,13 @@ function rowToDatabaseNames(table: any, row: Record<string, unknown>): Record<st
 function rowToApi(table: any, row: Record<string, unknown>): Record<string, unknown> {
   const columns = columnsFor(table);
   return Object.fromEntries(
-    Object.entries(row).map(([key, value]) => [columns[key]?.name ?? camelToSnake(key), value]),
+    Object.entries(row).map(([key, value]) => {
+      const column = columns[key];
+      const apiValue = column?.columnType === "PgNumeric" && value !== null && value !== undefined
+        ? Number(value)
+        : value;
+      return [column?.name ?? camelToSnake(key), apiValue];
+    }),
   );
 }
 

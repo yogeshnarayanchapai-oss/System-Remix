@@ -150,6 +150,14 @@ export default function NetworthSettings() {
               <div>
                 <Label className="text-muted-foreground text-xs">Auto Schedule</Label>
                 <p className="text-sm">Daily 6:00 AM (NPT)</p>
+                <a
+                  className="text-xs text-muted-foreground underline underline-offset-2"
+                  href="https://www.exchangerate-api.com"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Rates by ExchangeRate-API
+                </a>
               </div>
             </CardContent>
           </Card>

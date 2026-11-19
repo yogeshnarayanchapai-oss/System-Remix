@@ -2,3 +2,4 @@
 - [Daybook metric scopes](daybook-metric-scopes.md) — date activity totals and global party outstanding balances must remain separate.
 - [PostgreSQL dump compatibility](postgres-dump-compatibility.md) — Replit PostgreSQL may reject `transaction_timeout` emitted by PostgreSQL 17 `pg_restore`.
 - [Wallet Manager table names](walletmanager-table-names.md) — retain the `wm_` prefix to avoid collisions with the shared API database tables.
+- [Wallet Manager exchange rates](walletmanager-exchange-rates.md) — use the approved daily open USD/NPR source with attribution; Google Finance has no supported app API.

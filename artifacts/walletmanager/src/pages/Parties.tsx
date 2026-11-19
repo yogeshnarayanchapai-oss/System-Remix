@@ -257,7 +257,7 @@ export default function Parties() {
                           ) : '-'}
                         </TableCell>
                         <TableCell className="text-right font-mono">
-                          {party.default_rate ? party.default_rate.toFixed(2) : '-'}
+                          {party.default_rate != null ? Number(party.default_rate).toFixed(2) : '-'}
                         </TableCell>
                         <TableCell className="text-right currency-positive">
                           {formatNPR(summary?.receivable || 0)}

@@ -250,6 +250,18 @@ export default function NetworthDashboard() {
         description={`As of ${format(now, 'EEEE, d MMMM yyyy')}`}
         
       />
+      <p className="mb-4 text-xs text-muted-foreground">
+        USD conversion uses daily market rates from{" "}
+        <a
+          className="underline underline-offset-2"
+          href="https://www.exchangerate-api.com"
+          target="_blank"
+          rel="noreferrer"
+        >
+          ExchangeRate-API
+        </a>
+        .
+      </p>
 
       <div ref={printRef}>
         {(() => {

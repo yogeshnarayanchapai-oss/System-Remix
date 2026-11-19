@@ -13,6 +13,8 @@ import {
   walletPaypalAccounts,
   walletPaypalEmails,
 } from "@workspace/db";
+import { refreshUsdNprRate } from "../lib/walletmanager-exchange-rate";
+import { requireWalletManagerAuth } from "./walletmanager-auth";
 
 const router = Router();
 const partyAuthBody = z.discriminatedUnion("action", [
@@ -228,11 +230,22 @@ router.post("/walletmanager/functions/party-otp", async (req, res): Promise<void
   }
 });
 
-router.post("/walletmanager/functions/fetch-usd-npr-rate", async (_req, res): Promise<void> => {
-  res.json({
-    success: false,
-    error: "Automatic currency-rate refresh is unavailable without an external rate provider. You can update the rate in Net Worth Settings.",
-  });
+router.post("/walletmanager/functions/fetch-usd-npr-rate", requireWalletManagerAuth, async (req, res): Promise<void> => {
+  const user = res.locals.walletManagerUser as { role?: string };
+  if (user.role !== "ADMIN") {
+    res.status(403).json({ success: false, error: "Administrator access required." });
+    return;
+  }
+  try {
+    const { rate, updatedAt } = await refreshUsdNprRate();
+    res.json({ success: true, rate, updated_at: updatedAt.toISOString() });
+  } catch (error) {
+    req.log.error({ error }, "Manual USD/NPR rate refresh failed");
+    res.status(502).json({
+      success: false,
+      error: error instanceof Error ? error.message : "Exchange-rate refresh failed.",
+    });
+  }
 });
 
 router.post("/walletmanager/functions/active-email-status", async (req, res): Promise<void> => {
