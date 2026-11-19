@@ -299,6 +299,7 @@ const client = {
       return { data: null, error: { message: error instanceof Error ? error.message : "Request failed." } };
     }
   },
+  functions: auth.functions,
   auth,
 };
 
