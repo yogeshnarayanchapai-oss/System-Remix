@@ -297,6 +297,9 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
         </DialogHeader>
 
         {/* Summary Cards */}
+        <p className="mb-2 text-xs text-muted-foreground">
+          Balances and total entry count include all accounts; listed entries follow your account access.
+        </p>
         <div className="grid grid-cols-3 gap-3 mb-4">
           <div className="rounded-lg bg-success/10 p-3 text-center">
             <p className="text-xs text-muted-foreground">{labels.receivable}</p>

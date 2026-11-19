@@ -5,10 +5,14 @@ import { z } from "zod";
 import {
   db,
   walletNepaliAccountLedger,
+  walletNepaliAccounts,
   walletParties,
   walletPartyTransactions,
+  walletPaypalAccounts,
+  walletTransactions,
   walletUserAccountAccess,
   walletUserRoles,
+  walletTransfers,
 } from "@workspace/db";
 import { requireWalletManagerAuth } from "./walletmanager-auth";
 
@@ -65,6 +69,99 @@ router.post("/walletmanager/rpc", requireWalletManagerAuth, async (req, res): Pr
         payable: sql<string>`coalesce(sum(greatest(-${nets.net}, 0)), 0)`,
       }).from(nets);
       res.json({ data: [totals], error: null });
+      return;
+    }
+
+    if (name === "walletmanager_global_dashboard_totals") {
+      const startDate = args.start_date;
+      const endDate = args.end_date;
+      if (typeof startDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
+          typeof endDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+        res.status(400).json({ data: null, error: { message: "A valid dashboard date range is required." } });
+        return;
+      }
+
+      const [transactions, accounts, transfers, nepaliAccounts, nepaliLedger] = await Promise.all([
+        db.select().from(walletTransactions),
+        db.select().from(walletPaypalAccounts),
+        db.select().from(walletTransfers),
+        db.select().from(walletNepaliAccounts),
+        db.select().from(walletNepaliAccountLedger),
+      ]);
+      const periodTransactions = transactions.filter((row) => row.txnDate >= startDate && row.txnDate <= endDate);
+      const incoming = periodTransactions.filter((row) => row.txnType === "INCOMING");
+      const outgoing = periodTransactions.filter((row) => row.txnType === "OUTGOING");
+      const totalIncomingUsd = incoming.reduce((sum, row) => sum + Number(row.amount), 0);
+      const totalOutgoingUsd = outgoing.reduce((sum, row) => sum + Number(row.amount), 0);
+      const weightedAvgIncomingRate = totalIncomingUsd
+        ? incoming.reduce((sum, row) => sum + Number(row.amount) * Number(row.rate), 0) / totalIncomingUsd
+        : (() => {
+            const previous = transactions
+              .filter((row) => row.txnType === "INCOMING" && row.txnDate < startDate)
+              .sort((a, b) => b.txnDate.localeCompare(a.txnDate))
+              .slice(0, 100);
+            const amount = previous.reduce((sum, row) => sum + Number(row.amount), 0);
+            return amount
+              ? previous.reduce((sum, row) => sum + Number(row.amount) * Number(row.rate), 0) / amount
+              : 0;
+          })();
+      const weightedAvgOutgoingRate = totalOutgoingUsd
+        ? outgoing.reduce((sum, row) => sum + Number(row.amount) * Number(row.rate), 0) / totalOutgoingUsd
+        : 0;
+
+      const walletBalances = new Map(accounts.map((account) => [account.id, Number(account.openingBalanceAmount) || 0]));
+      for (const row of transactions) {
+        const amount = Number(row.amount) || 0;
+        walletBalances.set(row.paypalAccountId, (walletBalances.get(row.paypalAccountId) ?? 0) +
+          (row.txnType === "INCOMING" ? amount : -amount));
+      }
+      for (const row of transfers) {
+        if (row.toWalletId) {
+          walletBalances.set(row.toWalletId, (walletBalances.get(row.toWalletId) ?? 0) + (Number(row.amount) || 0));
+        }
+        if (row.fromWalletId) {
+          walletBalances.set(row.fromWalletId, (walletBalances.get(row.fromWalletId) ?? 0) - (Number(row.total) || 0));
+        }
+      }
+      let activeBalanceUsd = 0;
+      let inactiveBalanceUsd = 0;
+      for (const account of accounts) {
+        const balance = walletBalances.get(account.id) ?? 0;
+        if (account.isActive) activeBalanceUsd += balance;
+        else inactiveBalanceUsd += balance;
+      }
+
+      const nprLedgerTotals = new Map<string, number>();
+      for (const row of nepaliLedger) {
+        const amount = Number(row.amountNpr) || 0;
+        const sign = row.entryType === "CREDIT" || row.entryType === "TRANSFER_IN" ? 1 : -1;
+        nprLedgerTotals.set(row.nepaliAccountId, (nprLedgerTotals.get(row.nepaliAccountId) ?? 0) + sign * amount);
+      }
+      const totalNprBalance = nepaliAccounts
+        .filter((account) => account.status === "ACTIVE")
+        .reduce((sum, account) => sum + (Number(account.openingBalanceNpr) || 0) +
+          (nprLedgerTotals.get(account.id) ?? 0), 0);
+
+      const profitNpr = totalOutgoingUsd > 0 && weightedAvgIncomingRate > 0
+        ? totalOutgoingUsd * (weightedAvgOutgoingRate - weightedAvgIncomingRate)
+        : 0;
+      res.json({
+        data: [{
+          totalIncomingUsd,
+          totalOutgoingUsd,
+          receivedUsd: totalIncomingUsd,
+          sentUsd: totalOutgoingUsd,
+          weightedAvgIncomingRate,
+          weightedAvgOutgoingRate,
+          profitNpr,
+          activeBalanceUsd,
+          inactiveBalanceUsd,
+          totalBalanceUsd: activeBalanceUsd + inactiveBalanceUsd,
+          walletCount: accounts.length,
+          totalNprBalance,
+        }],
+        error: null,
+      });
       return;
     }
 

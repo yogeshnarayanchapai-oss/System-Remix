@@ -27,6 +27,39 @@ export interface TotalWalletBalance {
   inactiveBalanceUsd: number;
 }
 
+export interface GlobalDashboardTotals extends ProfitMetrics, TotalWalletBalance {
+  totalNprBalance: number;
+}
+
+export function useGlobalDashboardTotals(dateFilter: DateFilter) {
+  return useQuery({
+    queryKey: ['global-dashboard-totals', dateFilter.startDate, dateFilter.endDate],
+    queryFn: async (): Promise<GlobalDashboardTotals> => {
+      const { data, error } = await (supabase as any).rpc('walletmanager_global_dashboard_totals', {
+        start_date: dateFilter.startDate,
+        end_date: dateFilter.endDate,
+      });
+      if (error) throw error;
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row) throw new Error('Global dashboard totals are unavailable.');
+      return {
+        totalIncomingUsd: Number(row.totalIncomingUsd) || 0,
+        totalOutgoingUsd: Number(row.totalOutgoingUsd) || 0,
+        weightedAvgIncomingRate: Number(row.weightedAvgIncomingRate) || 0,
+        weightedAvgOutgoingRate: Number(row.weightedAvgOutgoingRate) || 0,
+        profitNpr: Number(row.profitNpr) || 0,
+        receivedUsd: Number(row.receivedUsd) || 0,
+        sentUsd: Number(row.sentUsd) || 0,
+        totalBalanceUsd: Number(row.totalBalanceUsd) || 0,
+        walletCount: Number(row.walletCount) || 0,
+        activeBalanceUsd: Number(row.activeBalanceUsd) || 0,
+        inactiveBalanceUsd: Number(row.inactiveBalanceUsd) || 0,
+        totalNprBalance: Number(row.totalNprBalance) || 0,
+      };
+    },
+  });
+}
+
 /**
  * Get date range based on filter type
  */

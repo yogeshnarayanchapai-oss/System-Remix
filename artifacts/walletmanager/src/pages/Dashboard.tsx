@@ -20,9 +20,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Calendar as CalendarComponent } from '@/components/ui/calendar';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { useDashboardStats, useEmailPerformance, usePartyBalanceSummary, usePartyBalanceTotals, usePartySummary, useEmailsWithNoActivity } from '@/hooks/useDashboard';
-import { useProfitMetrics, useTotalWalletBalance, getDateRange, DateFilterType, DateFilter } from '@/hooks/useProfitMetrics';
+import { useGlobalDashboardTotals, getDateRange, DateFilterType, DateFilter } from '@/hooks/useProfitMetrics';
 import { useSettleAllParty } from '@/hooks/usePartyTransactions';
-import { useNepaliAccounts, useTotalNprBalance } from '@/hooks/useNepaliAccounts';
+import { useNepaliAccounts } from '@/hooks/useNepaliAccounts';
 import { usePaypalAccounts } from '@/hooks/usePaypalAccounts';
 import { useNprAccountBalanceHistory, useUsdAccountBalanceHistory } from '@/hooks/useAccountBalanceHistory';
 import { useUserRole } from '@/hooks/useUserRole';
@@ -64,7 +64,6 @@ export default function Dashboard() {
   const { data: partySummary, isLoading: partyLoading, error: partySummaryError } = usePartyBalanceSummary();
   const { data: partyTotals, error: partyTotalsError } = usePartyBalanceTotals();
   const settleAll = useSettleAllParty();
-  const { totalBalance: totalNprBalance, isLoading: nprBalanceLoading } = useTotalNprBalance();
   const { data: usdAccounts, isLoading: usdAccountsLoading } = usePaypalAccounts();
   const { data: nprAccounts, isLoading: nprAccountsLoading } = useNepaliAccounts(false);
   const {
@@ -85,11 +84,11 @@ export default function Dashboard() {
     customEndDate ? format(customEndDate, 'yyyy-MM-dd') : undefined
   );
   
-  // Profit metrics with date filter
-  const { data: profitMetrics, isLoading: profitLoading } = useProfitMetrics(dateFilter);
-  
-  // Total wallet balance
-  const { data: walletBalance, isLoading: walletBalanceLoading } = useTotalWalletBalance();
+  // Financial cards use server-side all-account aggregates for every role.
+  const { data: globalTotals, isLoading: globalTotalsLoading } = useGlobalDashboardTotals(dateFilter);
+  const profitMetrics = globalTotals;
+  const walletBalance = globalTotals;
+  const totalNprBalance = globalTotals?.totalNprBalance ?? 0;
 
   const ledgerAccountOptions = useMemo<SelectOption[]>(() => ledgerCurrency === 'USD'
     ? (usdAccounts || []).map((account) => ({
@@ -328,7 +327,7 @@ export default function Dashboard() {
 
           {/* Metrics Cards - Filtered by Date */}
           <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            {profitLoading || walletBalanceLoading || nprBalanceLoading ? (
+            {globalTotalsLoading ? (
               [...Array(5)].map((_, i) => (<Skeleton key={i} className="h-32 rounded-xl" />))
             ) : (
               <>
@@ -339,15 +338,13 @@ export default function Dashboard() {
                   icon={<Wallet className="h-5 w-5 text-primary" />} 
                   variant="primary" 
                 />
-                {isAdmin && (
-                  <StatCard 
-                    title="Total NPR Balance" 
-                    value={showSensitive ? `NPR ${Math.round(totalNprBalance).toLocaleString()}` : MASK} 
-                    subtitle="All Nepali Accounts"
-                    icon={<Banknote className="h-5 w-5 text-success" />} 
-                    variant="default" 
-                  />
-                )}
+                <StatCard
+                  title="Total NPR Balance"
+                  value={showSensitive ? `NPR ${Math.round(totalNprBalance).toLocaleString()}` : MASK}
+                  subtitle="All Nepali Accounts"
+                  icon={<Banknote className="h-5 w-5 text-success" />}
+                  variant="default"
+                />
                 <StatCard 
                   title={`Profit (${getDateFilterLabel()})`}
                   value={showSensitive ? `NPR ${Math.round(profitMetrics?.profitNpr || 0).toLocaleString()}` : MASK} 
