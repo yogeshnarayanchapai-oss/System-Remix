@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '@/integrations/supabase/client';
+import { supabase, withMaskedActivityRows } from '@/integrations/supabase/client';
 import { Transaction, TxnType } from '@/lib/types';
 import { toast } from 'sonner';
 import { useAuth } from './useAuth';
@@ -13,13 +13,17 @@ interface TransactionFilters {
   partyId?: string;
   search?: string;
   isSettled?: boolean;
+  includeAllActivity?: boolean;
+  enabled?: boolean;
 }
 
 export function useTransactions(filters: TransactionFilters = {}) {
   const { user } = useAuth();
   return useQuery({
     queryKey: ['transactions', user?.id, filters],
+    enabled: !!user?.id && filters.enabled !== false,
     queryFn: async () => {
+      const { includeAllActivity, enabled: _enabled, ...queryFilters } = filters;
       let query = supabase
         .from('transactions')
         .select(`
@@ -31,24 +35,26 @@ export function useTransactions(filters: TransactionFilters = {}) {
         .order('txn_date', { ascending: false })
         .order('created_at', { ascending: false })
         .order('id', { ascending: false });
+
+      if (includeAllActivity) query = withMaskedActivityRows(query);
       
-      if (filters.dateFrom) {
-        query = query.gte('txn_date', filters.dateFrom);
+      if (queryFilters.dateFrom) {
+        query = query.gte('txn_date', queryFilters.dateFrom);
       }
-      if (filters.dateTo) {
-        query = query.lte('txn_date', filters.dateTo);
+      if (queryFilters.dateTo) {
+        query = query.lte('txn_date', queryFilters.dateTo);
       }
-      if (filters.txnType) {
-        query = query.eq('txn_type', filters.txnType);
+      if (queryFilters.txnType) {
+        query = query.eq('txn_type', queryFilters.txnType);
       }
-      if (filters.paypalAccountId) {
-        query = query.eq('paypal_account_id', filters.paypalAccountId);
+      if (queryFilters.paypalAccountId) {
+        query = query.eq('paypal_account_id', queryFilters.paypalAccountId);
       }
-      if (filters.partyId) {
-        query = query.eq('party_id', filters.partyId);
+      if (queryFilters.partyId) {
+        query = query.eq('party_id', queryFilters.partyId);
       }
-      if (filters.isSettled !== undefined) {
-        query = query.eq('is_settled', filters.isSettled);
+      if (queryFilters.isSettled !== undefined) {
+        query = query.eq('is_settled', queryFilters.isSettled);
       }
       
       const { data, error } = await query;
@@ -58,15 +64,15 @@ export function useTransactions(filters: TransactionFilters = {}) {
       let result = data as Transaction[];
       
       // Client-side search filter
-      if (filters.search) {
-        const searchLower = filters.search.toLowerCase();
+      if (queryFilters.search) {
+        const searchLower = queryFilters.search.toLowerCase();
         result = result.filter(txn => 
           txn.parties?.party_name?.toLowerCase().includes(searchLower) ||
           txn.paypal_accounts?.paypal_name?.toLowerCase().includes(searchLower) ||
           txn.paypal_emails?.email?.toLowerCase().includes(searchLower) ||
           txn.remark?.toLowerCase().includes(searchLower) ||
           txn.reference_id?.toLowerCase().includes(searchLower) ||
-          txn.amount?.toString().includes(filters.search!)
+          txn.amount?.toString().includes(queryFilters.search!)
         );
       }
       

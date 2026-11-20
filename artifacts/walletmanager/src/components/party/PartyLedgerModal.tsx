@@ -36,7 +36,7 @@ import {
   PartyTransaction,
   PartyEntryType 
 } from '@/hooks/usePartyTransactions';
-import { useDeleteTransaction } from '@/hooks/useTransactions';
+import { useDeleteTransaction, useTransactions as useUsdTransactions } from '@/hooks/useTransactions';
 import { usePartyBalanceSummary } from '@/hooks/useDashboard';
 import { formatNPR, formatDate } from '@/lib/format';
 import { supabase } from '@/integrations/supabase/client';
@@ -64,6 +64,7 @@ const entryTypeLabels: Record<PartyEntryType, { label: string; icon: React.React
   'INCOMING': { label: 'Incoming', icon: <ArrowDownLeft className="h-3 w-3 mr-1" />, variant: 'incoming' },
   'OUTGOING': { label: 'Outgoing', icon: <ArrowUpRight className="h-3 w-3 mr-1" />, variant: 'outgoing' },
 };
+const MASKED_AMOUNT = '••••••';
 
 type DateFilterType = '7days' | 'custom';
 
@@ -90,6 +91,75 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
   const [customToDate, setCustomToDate] = useState(format(new Date(), 'yyyy-MM-dd'));
 
   const { data: transactions, isLoading } = usePartyTransactions(party?.id);
+  const { data: usdTransactions, isLoading: usdTransactionsLoading } = useUsdTransactions({
+    partyId: party?.id,
+    includeAllActivity: true,
+    enabled: open && !!party?.id,
+  });
+  const allTransactions = useMemo(() => {
+    const ledgerRows = transactions || [];
+    const linkedSourceIds = new Set(
+      ledgerRows.map((txn) => txn.source_transaction_id).filter((id): id is string => !!id),
+    );
+    const legacyMatches = new Map<string, number>();
+    const hiddenLegacyMatches = new Map<string, number>();
+    const baseSignature = (txn: { party_id: string; entry_date: string; entry_type: string }) =>
+      `${txn.party_id}|${txn.entry_date}|${txn.entry_type}`;
+    const signature = (txn: { party_id: string; entry_date: string; entry_type: string; amount_npr: number | null }) =>
+      `${baseSignature(txn)}|${Number(txn.amount_npr ?? 0).toFixed(2)}`;
+    for (const txn of ledgerRows) {
+      if (txn.source_transaction_id) continue;
+      if (txn.amount_npr === null) {
+        const baseKey = baseSignature(txn);
+        hiddenLegacyMatches.set(baseKey, (hiddenLegacyMatches.get(baseKey) ?? 0) + 1);
+        continue;
+      }
+      const key = signature(txn);
+      legacyMatches.set(key, (legacyMatches.get(key) ?? 0) + 1);
+    }
+    const missingLedgerRows: PartyTransaction[] = (usdTransactions || [])
+      .filter((txn) => {
+        if (linkedSourceIds.has(txn.id)) return false;
+        const key = signature({
+          party_id: txn.party_id,
+          entry_date: txn.txn_date,
+          entry_type: txn.txn_type,
+          amount_npr: txn.total ?? null,
+        });
+        const matchCount = legacyMatches.get(key) ?? 0;
+        if (matchCount > 0) {
+          legacyMatches.set(key, matchCount - 1);
+          return false;
+        }
+        const baseKey = baseSignature({
+          party_id: txn.party_id,
+          entry_date: txn.txn_date,
+          entry_type: txn.txn_type,
+        });
+        const hiddenMatchCount = hiddenLegacyMatches.get(baseKey) ?? 0;
+        if (hiddenMatchCount > 0) {
+          hiddenLegacyMatches.set(baseKey, hiddenMatchCount - 1);
+          return false;
+        }
+        return true;
+      })
+      .map((txn) => ({
+        id: `usd-${txn.id}`,
+        party_id: txn.party_id,
+        entry_type: txn.txn_type,
+        amount_npr: txn.total ?? null,
+        entry_date: txn.txn_date,
+        remark: txn.remark,
+        nepali_account_id: null,
+        source_transaction_id: txn.id,
+        created_at: txn.created_at,
+        updated_at: txn.created_at,
+        party_name: txn.parties?.party_name || party?.party_name || '',
+        nepali_account_name: null,
+        can_view_amount: txn.can_view_amount,
+      }));
+    return [...ledgerRows, ...missingLedgerRows];
+  }, [transactions, usdTransactions, party?.party_name]);
   const { data: globalPartySummaries } = usePartyBalanceSummary();
   const globalPartySummary = globalPartySummaries?.find((item) => item.id === party?.id);
   const createEntry = useCreatePartyTransaction();
@@ -99,7 +169,7 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
 
   // Filter transactions by date
   const filteredTransactions = useMemo(() => {
-    if (!transactions) return [];
+    if (!allTransactions.length) return [];
     
     let fromDate: Date;
     let toDate: Date;
@@ -112,14 +182,13 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
       toDate = endOfDay(parseISO(customToDate));
     }
     
-    return transactions.filter(txn => {
+    return allTransactions.filter(txn => {
       const txnDate = parseISO(txn.entry_date);
       return isWithinInterval(txnDate, { start: fromDate, end: toDate });
     });
-  }, [transactions, dateFilter, customFromDate, customToDate]);
+  }, [allTransactions, dateFilter, customFromDate, customToDate]);
 
-  // Balance cards and total counts are global aggregates for every role.
-  // The ledger rows below remain limited to the current user's account access.
+  // Balance cards and counts are global; restricted activity amounts are masked.
   const summary = {
     receivable: globalPartySummary?.receivable ?? 0,
     payable: globalPartySummary?.payable ?? 0,
@@ -181,7 +250,7 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
   const handleOpenEdit = (txn: PartyTransaction) => {
     setEditTarget(txn);
     setEditType(txn.entry_type as 'INCOMING' | 'OUTGOING');
-    setEditAmount(txn.amount_npr.toString());
+    setEditAmount(String(txn.amount_npr ?? ''));
     setEditDate(txn.entry_date);
     setEditRemark(txn.remark || '');
     setEditNepaliAccountId(txn.nepali_account_id);
@@ -237,8 +306,8 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
     if (!filteredTransactions.length) return { receivable: 0, payable: 0, net: 0 };
     let totalOut = 0, totalIn = 0;
     filteredTransactions.forEach(e => {
-      if (e.entry_type === 'OUTGOING') totalOut += e.amount_npr;
-      else if (e.entry_type === 'INCOMING') totalIn += e.amount_npr;
+      if (e.entry_type === 'OUTGOING') totalOut += e.amount_npr ?? 0;
+      else if (e.entry_type === 'INCOMING') totalIn += e.amount_npr ?? 0;
     });
     const net = totalOut - totalIn;
     return { receivable: net > 0 ? net : 0, payable: net < 0 ? Math.abs(net) : 0, net };
@@ -259,13 +328,15 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
     lines.push(`Party Ledger: ${party.party_name}`);
     lines.push(`Period: ${fromStr} to ${toStr}`);
     lines.push('');
+    lines.push(`Visible entry totals only (restricted amounts are masked)`);
     lines.push(`Receivable (NPR),Payable (NPR),Net Position (NPR)`);
     lines.push(`${filteredSummary.receivable.toFixed(2)},${filteredSummary.payable.toFixed(2)},${filteredSummary.net.toFixed(2)}`);
     lines.push('');
     lines.push('Date,Type,Amount (NPR),Remark');
     filteredTransactions.forEach(txn => {
       const remark = (txn.remark || '').replace(/,/g, ' ').replace(/"/g, '""');
-      lines.push(`${txn.entry_date},${txn.entry_type},${txn.amount_npr.toFixed(2)},"${remark}"`);
+      const amount = txn.can_view_amount === false ? MASKED_AMOUNT : Number(txn.amount_npr ?? 0).toFixed(2);
+      lines.push(`${txn.entry_date},${txn.entry_type},${amount},"${remark}"`);
     });
 
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
@@ -378,7 +449,7 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading ? (
+              {isLoading || usdTransactionsLoading ? (
                 [...Array(5)].map((_, i) => (
                   <TableRow key={i}>
                     {[...Array(5)].map((_, j) => (
@@ -407,13 +478,13 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
                         </StatusBadge>
                       </TableCell>
                       <TableCell className="text-right font-mono font-semibold">
-                        {formatNPR(txn.amount_npr)}
+                        {txn.can_view_amount === false ? MASKED_AMOUNT : txn.amount_npr == null ? '—' : formatNPR(txn.amount_npr)}
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground max-w-[200px] truncate">
                         {txn.remark || '-'}
                       </TableCell>
                       <TableCell>
-                        {canDelete && (
+                        {canDelete && txn.can_view_amount !== false && (
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                               <Button variant="ghost" size="icon">

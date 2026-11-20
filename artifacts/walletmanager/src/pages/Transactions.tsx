@@ -91,11 +91,13 @@ export default function Transactions() {
     partyId: partyFilter === 'ALL' ? undefined : partyFilter,
     dateFrom: dateFilters.dateFrom,
     dateTo: dateFilters.dateTo,
+    includeAllActivity: true,
   });
   const { data: transfers, isLoading: transfersLoading } = useWalletTransfers({
     dateFrom: dateFilters.dateFrom,
     dateTo: dateFilters.dateTo,
     walletId: walletFilter === 'ALL' ? undefined : walletFilter,
+    includeAllActivity: true,
   });
   const {
     data: usdBalanceHistory,
@@ -136,12 +138,6 @@ export default function Transactions() {
         transaction,
       }));
     const transferRows: ActivityRow[] = (transfers || [])
-      .filter((transfer) => isAdmin || (
-        !!transfer.from_wallet_id
-        && !!transfer.to_wallet_id
-        && accessibleWalletIds.has(transfer.from_wallet_id)
-        && accessibleWalletIds.has(transfer.to_wallet_id)
-      ))
       .filter(() => partyFilter === 'ALL')
       .filter(() => activityType === 'ALL' || activityType === 'TRANSFER')
       .filter((transfer) => !normalizedSearch || [
@@ -164,16 +160,17 @@ export default function Transactions() {
       || b.createdAt.localeCompare(a.createdAt)
       || b.id.localeCompare(a.id)
     );
-  }, [transactions, transfers, activityType, search, partyFilter, isAdmin, accessibleWalletIds]);
+  }, [transactions, transfers, activityType, search, partyFilter]);
 
-  const transactionBalanceText = (transactionId: string) => {
+  const transactionBalanceText = (transactionId: string, canViewAmount: boolean) => {
     const balance = usdBalanceHistory?.transactionBalanceAfter[transactionId];
-    if (!showSensitive) return MASK;
+    if (!canViewAmount) return MASK;
     return balance !== undefined ? formatUSD(balance) : '—';
   };
-  const transferBalanceText = (transferId: string, side: 'from' | 'to') => {
+  const transferBalanceText = (transferId: string, side: 'from' | 'to', accountId: string | null, canViewAmount: boolean) => {
     const balance = usdBalanceHistory?.transferBalanceAfter[transferId]?.[side];
-    if (!showSensitive) return MASK;
+    if (!accountId) return '—';
+    if (!canViewAmount || (!isAdmin && !accessibleWalletIds.has(accountId))) return MASK;
     return balance != null ? formatUSD(balance) : '—';
   };
   
@@ -215,9 +212,14 @@ export default function Transactions() {
   const exportCSV = () => {
     if (!activityRows.length) return;
     const headers = ['Date', 'Activity', 'Party', 'From / Wallet', 'To / Email', 'Amount (USD)', 'Details', 'Remark'];
-    const rows = activityRows.map((row) => row.kind === 'transaction'
-      ? [row.transaction.txn_date, row.transaction.txn_type, row.transaction.parties?.party_name || '', row.transaction.paypal_accounts?.paypal_name || '', row.transaction.paypal_emails?.email || '', row.transaction.amount, `Rate: ${row.transaction.rate}; NPR Total: ${row.transaction.total}`, row.transaction.remark || '']
-      : [row.transfer.transfer_date, 'TRANSFER', '', row.transfer.from_wallet?.paypal_name || 'None', row.transfer.to_wallet?.paypal_name || 'None', row.transfer.amount, `Fee: ${row.transfer.fee}; Total Deducted: ${row.transfer.total}`, row.transfer.remark || '']);
+    const rows = activityRows.map((row) => {
+      if (row.kind === 'transaction') {
+        const canViewAmount = isAdmin ? showSensitive : !!row.transaction.can_view_amount;
+        return [row.transaction.txn_date, row.transaction.txn_type, row.transaction.parties?.party_name || '', row.transaction.paypal_accounts?.paypal_name || '', row.transaction.paypal_emails?.email || '', canViewAmount ? row.transaction.amount : MASK, canViewAmount ? `Rate: ${row.transaction.rate}; NPR Total: ${row.transaction.total}` : MASK, row.transaction.remark || ''];
+      }
+      const canViewAmount = isAdmin ? showSensitive : !!row.transfer.can_view_amount;
+      return [row.transfer.transfer_date, 'TRANSFER', '', row.transfer.from_wallet?.paypal_name || 'None', row.transfer.to_wallet?.paypal_name || 'None', canViewAmount ? row.transfer.amount : MASK, canViewAmount ? `Fee: ${row.transfer.fee}; Total Deducted: ${row.transfer.total}` : MASK, row.transfer.remark || ''];
+    });
     const csv = [headers, ...rows].map(row => row.join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -327,18 +329,19 @@ export default function Transactions() {
                      : activityRows.map((row) => {
                        if (row.kind === 'transaction') {
                          const txn = row.transaction;
+                          const canViewAmount = isAdmin ? showSensitive : !!txn.can_view_amount;
                          return <TableRow key={`transaction-${txn.id}`}>
                          <TableCell className="whitespace-nowrap">{formatDate(txn.txn_date)}</TableCell>
                          <TableCell><StatusBadge variant={txn.txn_type === 'INCOMING' ? 'incoming' : 'outgoing'}>{txn.txn_type === 'INCOMING' ? <><ArrowDownLeft className="mr-1 h-3 w-3" /> Incoming</> : <><ArrowUpRight className="mr-1 h-3 w-3" /> Outgoing</>}</StatusBadge></TableCell>
                          <TableCell className="font-medium">{txn.parties?.party_name}</TableCell>
                          <TableCell>{txn.paypal_accounts?.paypal_name}{(txn.paypal_accounts as any)?.tag && <span className="ml-1.5 text-[10px] font-medium text-pink-600 dark:text-pink-400">{(txn.paypal_accounts as any).tag}</span>}<div className="text-xs text-muted-foreground">{txn.paypal_emails?.email || '-'}</div></TableCell>
-                         <TableCell className="text-xs text-muted-foreground">Rate: {showSensitive ? txn.rate.toFixed(2) : MASK}<br />NPR Total: {showSensitive ? formatNumber(txn.total) : MASK}</TableCell>
-                         <TableCell className="text-right font-mono">{showSensitive ? formatUSD(txn.amount) : MASK}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">Rate: {canViewAmount ? txn.rate.toFixed(2) : MASK}<br />NPR Total: {canViewAmount ? formatNumber(txn.total) : MASK}</TableCell>
+                          <TableCell className="text-right font-mono">{canViewAmount ? formatUSD(txn.amount) : MASK}</TableCell>
                         <TableCell className="text-right font-mono font-medium">
-                          {!txn.paypal_account_id ? '—' : usdBalanceHistoryLoading ? <Skeleton className="ml-auto h-5 w-20" /> : usdBalanceHistoryError ? (
+                           {!canViewAmount ? MASK : !txn.paypal_account_id ? '—' : usdBalanceHistoryLoading ? <Skeleton className="ml-auto h-5 w-20" /> : usdBalanceHistoryError ? (
                             <span title="Could not load account balance">Unavailable</span>
                           ) : usdBalanceHistory?.transactionBalanceAfter[txn.id] !== undefined ? (
-                            transactionBalanceText(txn.id)
+                            transactionBalanceText(txn.id, canViewAmount)
                           ) : '—'}
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground max-w-[150px] truncate">{txn.remark || '-'}</TableCell>
@@ -364,17 +367,18 @@ export default function Transactions() {
                        </TableRow>;
                        }
                        const transfer = row.transfer;
+                        const canViewAmount = isAdmin ? showSensitive : !!transfer.can_view_amount;
                        const fee = transfer.total - transfer.amount;
                        return <TableRow key={`transfer-${transfer.id}`}>
                          <TableCell className="whitespace-nowrap">{formatDate(transfer.transfer_date)}</TableCell>
                          <TableCell><StatusBadge variant="settled"><ArrowRightLeft className="mr-1 h-3 w-3" /> Transfer</StatusBadge></TableCell>
                          <TableCell className="font-medium">{transfer.from_wallet?.paypal_name || 'None'}</TableCell>
                          <TableCell className="font-medium">{transfer.to_wallet?.paypal_name || 'None'}</TableCell>
-                         <TableCell className="text-xs text-muted-foreground">Fee: {showSensitive ? formatUSD(fee) : MASK}<br />Total Deducted: {showSensitive ? formatUSD(transfer.total) : MASK}</TableCell>
-                         <TableCell className="text-right font-mono">{showSensitive ? formatUSD(transfer.amount) : MASK}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">Fee: {canViewAmount ? formatUSD(fee) : MASK}<br />Total Deducted: {canViewAmount ? formatUSD(transfer.total) : MASK}</TableCell>
+                          <TableCell className="text-right font-mono">{canViewAmount ? formatUSD(transfer.amount) : MASK}</TableCell>
                          <TableCell className="text-right font-mono text-xs">
-                           <div>From: {!transfer.from_wallet_id ? '—' : usdBalanceHistoryLoading ? <Skeleton className="ml-auto h-4 w-20" /> : usdBalanceHistoryError ? 'Unavailable' : transferBalanceText(transfer.id, 'from')}</div>
-                           <div>To: {!transfer.to_wallet_id ? '—' : usdBalanceHistoryLoading ? <Skeleton className="ml-auto h-4 w-20" /> : usdBalanceHistoryError ? 'Unavailable' : transferBalanceText(transfer.id, 'to')}</div>
+                            <div>From: {!transfer.from_wallet_id ? '—' : !isAdmin && !accessibleWalletIds.has(transfer.from_wallet_id) ? MASK : usdBalanceHistoryLoading ? <Skeleton className="ml-auto h-4 w-20" /> : usdBalanceHistoryError ? 'Unavailable' : transferBalanceText(transfer.id, 'from', transfer.from_wallet_id, canViewAmount)}</div>
+                            <div>To: {!transfer.to_wallet_id ? '—' : !isAdmin && !accessibleWalletIds.has(transfer.to_wallet_id) ? MASK : usdBalanceHistoryLoading ? <Skeleton className="ml-auto h-4 w-20" /> : usdBalanceHistoryError ? 'Unavailable' : transferBalanceText(transfer.id, 'to', transfer.to_wallet_id, canViewAmount)}</div>
                          </TableCell>
                          <TableCell className="text-sm text-muted-foreground max-w-[150px] truncate">{transfer.remark || '-'}</TableCell>
                          <TableCell><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="bg-popover"><DropdownMenuItem onClick={() => { if (!isAdmin) { notifyAdmin(); return; } setDeleteTransferId(transfer.id); }} className="text-destructive focus:text-destructive"><Trash2 className="h-4 w-4 mr-2" />Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu></TableCell>

@@ -4,6 +4,7 @@ import {
   asc,
   desc,
   eq,
+  exists,
   getTableColumns,
   gt,
   gte,
@@ -83,6 +84,7 @@ const requestSchema = z.object({
   order: z.array(z.object({ column: z.string(), ascending: z.boolean().default(true) })).max(10).default([]),
   limit: z.number().int().min(0).max(2000).optional(),
   offset: z.number().int().min(0).optional(),
+  includeMaskedRows: z.boolean().optional(),
   values: z.union([z.record(z.string(), z.unknown()), z.array(z.record(z.string(), z.unknown()))]).optional(),
   onConflict: z.string().optional(),
   single: z.enum(["single", "maybeSingle"]).optional(),
@@ -164,6 +166,30 @@ function accountScope(column: any, ids: string[]): any {
   return ids.length ? inArray(column, ids) : sql`false`;
 }
 
+function removeGeneratedAmountRemark(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const cleaned = value
+    .replace(/(?:,\s*)?\(\s*\d+(?:\.\d+)?\s*\*\s*\d+(?:\.\d+)?\s*\)/g, "")
+    .trim();
+  return cleaned || null;
+}
+
+function partyTransactionScope(user: WalletManagerUser): any {
+  const nprAccountScope = accountScope(walletPartyTransactions.nepaliAccountId, user.nepaliAccountIds);
+  const usdTransactionScope = user.paypalAccountIds.length
+    ? exists(
+      db.select({ id: walletTransactions.id })
+        .from(walletTransactions)
+        .where(and(
+          eq(walletTransactions.id, walletPartyTransactions.sourceTransactionId),
+          accountScope(walletTransactions.paypalAccountId, user.paypalAccountIds),
+        )),
+    )
+    : sql`false`;
+
+  return or(nprAccountScope, usdTransactionScope);
+}
+
 function readPolicy(tableName: string, user: WalletManagerUser): any | null {
   if (user.role === "ADMIN") return null;
   switch (tableName) {
@@ -176,7 +202,7 @@ function readPolicy(tableName: string, user: WalletManagerUser): any | null {
         accountScope(walletTransfers.toWalletId, user.paypalAccountIds),
       );
     case "nepali_accounts": return accountScope(walletNepaliAccounts.id, user.nepaliAccountIds);
-    case "party_transactions": return accountScope(walletPartyTransactions.nepaliAccountId, user.nepaliAccountIds);
+    case "party_transactions": return partyTransactionScope(user);
     case "nepali_account_ledger": return accountScope(walletNepaliAccountLedger.nepaliAccountId, user.nepaliAccountIds);
     case "user_account_access": return eq(walletUserAccountAccess.userId, user.id);
     case "user_roles": return eq(walletUserRoles.userId, user.id);
@@ -191,8 +217,16 @@ function readPolicy(tableName: string, user: WalletManagerUser): any | null {
   }
 }
 
-function writePolicy(tableName: string, user: WalletManagerUser): any | null {
+function writePolicy(tableName: string, action: string, user: WalletManagerUser): any | null {
   if (user.role === "ADMIN") return null;
+  if (tableName === "party_transactions") {
+    // A linked USD transaction entry may be deleted with its source transaction
+    // when the editor has access to that wallet. Manual ledger edits still
+    // require access to the NPR account they belong to.
+    return action === "delete"
+      ? partyTransactionScope(user)
+      : accountScope(walletPartyTransactions.nepaliAccountId, user.nepaliAccountIds);
+  }
   if (tableName === "wallet_transfers") {
     return and(
       accountScope(walletTransfers.fromWalletId, user.paypalAccountIds),
@@ -404,6 +438,7 @@ async function attachRelations(
   rows: Record<string, unknown>[],
   selection: string,
   user: WalletManagerUser,
+  includeMaskedRows = false,
 ): Promise<void> {
   const relations: Record<string, Record<string, {
     table: string;
@@ -437,6 +472,9 @@ async function attachRelations(
         foreignKey: "wallet_transfers_to_wallet_id_fkey",
       },
     },
+    nepali_account_ledger: {
+      nepali_accounts: { table: "nepali_accounts", local: "nepali_account_id", foreign: "id" },
+    },
   };
   const requested = splitSelection(selection).filter((field) => field.includes("("));
   for (const raw of requested) {
@@ -448,13 +486,20 @@ async function attachRelations(
     }
     const relatedTable = tableMap[config.table];
     const keys = [...new Set(rows.map((row) => row[config.local]).filter((value): value is string => typeof value === "string"))];
-    const policy = readPolicy(config.table, user);
+    const exposeSafeAccountLabel = includeMaskedRows &&
+      (config.table === "paypal_accounts" || config.table === "nepali_accounts");
+    const policy = exposeSafeAccountLabel ? null : readPolicy(config.table, user);
     const where = keys.length ? inArray(columnByDatabaseName(relatedTable, config.foreign), keys) : sql`false`;
     const relatedRows = await db.select().from(relatedTable).where(policy ? and(where, policy) : where);
     const byId = new Map(relatedRows.map((row: any) => {
       const mapped = rowToApi(relatedTable, row);
       if (config.table === "parties" && user.role !== "ADMIN") delete mapped.secret_code;
-      return [mapped[config.foreign], mapped];
+      const safeMapped = !exposeSafeAccountLabel
+        ? mapped
+        : config.table === "paypal_accounts"
+          ? { id: mapped.id, paypal_name: mapped.paypal_name, tag: mapped.tag }
+          : { id: mapped.id, name: mapped.name };
+      return [mapped[config.foreign], safeMapped];
     }));
     for (const row of rows) {
       const related = byId.get(row[config.local] as string);
@@ -469,6 +514,104 @@ async function attachRelations(
   }
 }
 
+async function applyActivityAmountAccess(
+  tableName: string,
+  rows: Record<string, unknown>[],
+  user: WalletManagerUser,
+): Promise<boolean[]> {
+  if (user.role === "ADMIN") return rows.map(() => true);
+
+  const linkedSourceIds = tableName === "party_transactions"
+    ? [...new Set(rows.map((row) => row.source_transaction_id).filter((id): id is string => typeof id === "string"))]
+    : [];
+  const linkedTransactions = linkedSourceIds.length
+    ? await db.select({
+      id: walletTransactions.id,
+      paypalAccountId: walletTransactions.paypalAccountId,
+    }).from(walletTransactions).where(inArray(walletTransactions.id, linkedSourceIds))
+    : [];
+  const walletIdByTransactionId = new Map(linkedTransactions.map((row) => [row.id, row.paypalAccountId]));
+  const nprTransferSourceIds = tableName === "nepali_account_ledger"
+    ? [...new Set(rows
+      .filter((row) => row.source_type === "TRANSFER" && typeof row.source_id === "string")
+      .map((row) => row.source_id as string))]
+    : [];
+  const nprTransferSides = nprTransferSourceIds.length
+    ? await db.select({
+      sourceId: walletNepaliAccountLedger.sourceId,
+      entryType: walletNepaliAccountLedger.entryType,
+    }).from(walletNepaliAccountLedger)
+      .where(inArray(walletNepaliAccountLedger.sourceId, nprTransferSourceIds))
+    : [];
+  const transferTypesBySourceId = new Map<string, Set<string>>();
+  for (const side of nprTransferSides) {
+    if (!side.sourceId) continue;
+    const entryTypes = transferTypesBySourceId.get(side.sourceId) ?? new Set<string>();
+    entryTypes.add(side.entryType);
+    transferTypesBySourceId.set(side.sourceId, entryTypes);
+  }
+  const paypalAccess = new Set(user.paypalAccountIds);
+  const nprAccess = new Set(user.nepaliAccountIds);
+
+  return rows.map((row) => {
+    let canViewAmount = false;
+    if (tableName === "transactions") {
+      canViewAmount = typeof row.paypal_account_id !== "string" || paypalAccess.has(row.paypal_account_id);
+      if (!canViewAmount) {
+        row.amount = null;
+        row.rate = null;
+        row.total = null;
+        row.remark = removeGeneratedAmountRemark(row.remark);
+      }
+    } else if (tableName === "wallet_transfers") {
+      canViewAmount =
+        typeof row.from_wallet_id !== "string" ||
+        typeof row.to_wallet_id !== "string" ||
+        paypalAccess.has(row.from_wallet_id as string) ||
+        (typeof row.to_wallet_id === "string" && paypalAccess.has(row.to_wallet_id));
+      if (!canViewAmount) {
+        row.amount = null;
+        row.rate = null;
+        row.total = null;
+        row.remark = removeGeneratedAmountRemark(row.remark);
+      }
+    } else if (tableName === "party_transactions") {
+      const nprAccountId = row.nepali_account_id;
+      const sourceWalletId = typeof row.source_transaction_id === "string"
+        ? walletIdByTransactionId.get(row.source_transaction_id)
+        : undefined;
+      canViewAmount =
+        (typeof nprAccountId === "string" && nprAccess.has(nprAccountId)) ||
+        (typeof sourceWalletId === "string" && paypalAccess.has(sourceWalletId)) ||
+        (typeof nprAccountId !== "string" && typeof sourceWalletId !== "string");
+      if (!canViewAmount) {
+        row.amount_npr = null;
+        row.remark = removeGeneratedAmountRemark(row.remark);
+      }
+    } else if (tableName === "nepali_account_ledger") {
+      const entryType = row.entry_type;
+      const sourceId = row.source_id;
+      const transferSideTypes = typeof sourceId === "string" ? transferTypesBySourceId.get(sourceId) : undefined;
+      const isNoneSideTransfer = row.source_type === "TRANSFER"
+        && (typeof sourceId !== "string" || !transferSideTypes || (
+          entryType === "TRANSFER_IN"
+            ? !transferSideTypes.has("TRANSFER_OUT")
+            : entryType === "TRANSFER_OUT" && !transferSideTypes.has("TRANSFER_IN")
+        ));
+      canViewAmount =
+        typeof row.nepali_account_id !== "string" ||
+        nprAccess.has(row.nepali_account_id) ||
+        isNoneSideTransfer;
+      if (!canViewAmount) {
+        row.amount_npr = null;
+        row.remark = removeGeneratedAmountRemark(row.remark);
+      }
+    }
+    row.can_view_amount = canViewAmount;
+    return canViewAmount;
+  });
+}
+
 router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): Promise<void> => {
   const parsed = requestSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -476,6 +619,19 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
     return;
   }
   const request = parsed.data;
+  const maskedActivityTable = ["transactions", "wallet_transfers", "party_transactions", "nepali_account_ledger"]
+    .includes(request.table);
+  const includeMaskedRows = request.action === "select" && request.includeMaskedRows === true && maskedActivityTable;
+  const protectedAmountColumns = request.table === "transactions" || request.table === "wallet_transfers"
+    ? new Set(["amount", "rate", "total"])
+    : new Set(["amount_npr"]);
+  if (includeMaskedRows && (
+    [...request.filters, ...request.orFilters].some((filter) => protectedAmountColumns.has(filter.column)) ||
+    request.order.some(({ column }) => protectedAmountColumns.has(column))
+  )) {
+    res.status(400).json({ data: null, error: { message: "Filtering or sorting by masked amounts is not allowed." } });
+    return;
+  }
   const isPaypalView = request.table === "paypal_accounts_with_balance";
   const isNepaliView = request.table === "nepali_accounts_with_balance";
   const table = tableMap[request.table];
@@ -520,7 +676,9 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
   }
 
   try {
-    const policy = request.action === "select" ? readPolicy(request.table, user) : writePolicy(request.table, user);
+    const policy = request.action === "select"
+      ? includeMaskedRows ? null : readPolicy(request.table, user)
+      : writePolicy(request.table, request.action, user);
     const userFilters = request.filters.map((filter) => filterExpression(table, filter));
     const ors = request.orFilters.map((filter) => filterExpression(table, filter));
     if (ors.length) userFilters.push(or(...ors));
@@ -540,13 +698,19 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
       if (request.offset !== undefined) query = query.offset(request.offset);
       const rawRows = await query;
       const selection = request.select || "*";
-       const rows = rawRows.map((row: any) => {
+      const rows = rawRows.map((row: any) => {
          const mapped = rowToApi(table, row);
          if (request.table === "parties" && user.role !== "ADMIN") delete mapped.secret_code;
          return mapped;
        });
-      await attachRelations(request.table, rows, selection, user);
-      const data = rows.map((row: any) => projectRow(request.table, table, row, selection));
+      const visibleAmounts = includeMaskedRows
+        ? await applyActivityAmountAccess(request.table, rows, user)
+        : null;
+      await attachRelations(request.table, rows, selection, user, includeMaskedRows);
+      const data = rows.map((row: any, index: number) => {
+        const projected = projectRow(request.table, table, row, selection);
+        return visibleAmounts ? { ...projected, can_view_amount: visibleAmounts[index] } : projected;
+      });
       if (request.single === "single" && data.length !== 1) {
         res.status(406).json({ data: null, error: { message: "Expected exactly one row." } });
         return;

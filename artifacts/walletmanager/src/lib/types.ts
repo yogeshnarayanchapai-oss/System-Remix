@@ -59,6 +59,7 @@ export interface Transaction {
   parties?: Party;
   paypal_accounts?: PaypalAccount;
   paypal_emails?: PaypalEmail | null;
+  can_view_amount?: boolean;
 }
 
 export interface WalletTransfer {
@@ -74,6 +75,7 @@ export interface WalletTransfer {
   updated_at: string;
   from_wallet?: PaypalAccount;
   to_wallet?: PaypalAccount;
+  can_view_amount?: boolean;
 }
 
 export interface User {

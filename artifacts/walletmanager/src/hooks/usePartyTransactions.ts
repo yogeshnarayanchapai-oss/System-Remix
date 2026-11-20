@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '@/integrations/supabase/client';
+import { supabase, withMaskedActivityRows } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { useAuth } from './useAuth';
 import { NPR_ACCOUNT_BALANCE_HISTORY_QUERY_KEY } from './useAccountBalanceHistory';
@@ -11,12 +11,13 @@ export interface PartyTransaction {
   party_id: string;
   entry_date: string;
   entry_type: PartyEntryType;
-  amount_npr: number;
+  amount_npr: number | null;
   remark: string | null;
   source_transaction_id: string | null;
   nepali_account_id: string | null;
   created_at: string;
   updated_at: string;
+  can_view_amount?: boolean;
 }
 
 export function usePartyTransactions(partyId?: string) {
@@ -30,14 +31,14 @@ export function usePartyTransactions(partyId?: string) {
       const allTransactions: PartyTransaction[] = [];
 
       while (true) {
-        const { data, error } = await supabase
+        const query = withMaskedActivityRows(supabase
           .from('party_transactions')
           .select('*')
           .eq('party_id', partyId)
           .order('entry_date', { ascending: false })
           .order('created_at', { ascending: false })
-          .order('id', { ascending: true })
-          .range(offset, offset + pageSize - 1);
+          .order('id', { ascending: true }));
+        const { data, error } = await query.range(offset, offset + pageSize - 1);
 
         if (error) throw error;
 

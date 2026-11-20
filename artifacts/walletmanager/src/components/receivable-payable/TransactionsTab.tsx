@@ -15,8 +15,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { useAllPartyTransactions, fetchAllPartyTransactions, DateQuickFilter, getDateRangeFromFilter, PartyTransactionWithDetails } from '@/hooks/useAllPartyTransactions';
+import { useAllPartyTransactions, DateQuickFilter, getDateRangeFromFilter, PartyTransactionWithDetails } from '@/hooks/useAllPartyTransactions';
 import { useUpdatePartyTransaction, useDeletePartyTransaction } from '@/hooks/usePartyTransactions';
+import { useDeleteTransaction, useTransactions as useUsdTransactions } from '@/hooks/useTransactions';
 import { useParties } from '@/hooks/useParties';
 import { useNepaliAccounts } from '@/hooks/useNepaliAccounts';
 import { useNprAccountBalanceHistory } from '@/hooks/useAccountBalanceHistory';
@@ -82,6 +83,7 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
   // Fetch data
   const { data: partiesData } = useParties();
   const { data: nepaliAccounts } = useNepaliAccounts(true);
+  const { data: allAccessibleNepaliAccounts } = useNepaliAccounts();
   const { data: transactionsData, isLoading } = useAllPartyTransactions({
     dateFrom: dateRange.from,
     dateTo: dateRange.to,
@@ -91,6 +93,78 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
     page: 1,
     pageSize: 50,
   });
+  const { data: usdTransactions, isLoading: usdTransactionsLoading } = useUsdTransactions({
+    dateFrom: dateRange.from,
+    dateTo: dateRange.to,
+    partyId: selectedPartyId || undefined,
+    includeAllActivity: true,
+  });
+  const allPartyTransactions = useMemo(() => {
+    const ledgerRows = transactionsData?.transactions || [];
+    const linkedSourceIds = new Set(
+      ledgerRows.map((txn) => txn.source_transaction_id).filter((id): id is string => !!id),
+    );
+    const legacyMatches = new Map<string, number>();
+    const hiddenLegacyMatches = new Map<string, number>();
+    const baseSignature = (txn: { party_id: string; entry_date: string; entry_type: string }) =>
+      `${txn.party_id}|${txn.entry_date}|${txn.entry_type}`;
+    const signature = (txn: { party_id: string; entry_date: string; entry_type: string; amount_npr: number | null }) =>
+      `${baseSignature(txn)}|${Number(txn.amount_npr ?? 0).toFixed(2)}`;
+    for (const txn of ledgerRows) {
+      if (txn.source_transaction_id) continue;
+      if (txn.amount_npr === null) {
+        const baseKey = baseSignature(txn);
+        hiddenLegacyMatches.set(baseKey, (hiddenLegacyMatches.get(baseKey) ?? 0) + 1);
+        continue;
+      }
+      const key = signature(txn);
+      legacyMatches.set(key, (legacyMatches.get(key) ?? 0) + 1);
+    }
+    if (selectedNprAccountId !== 'all' && selectedNprAccountId !== 'none') return ledgerRows;
+    const search = remarkSearch.trim().toLowerCase();
+    const missingUsdRows: PartyTransactionWithDetails[] = (usdTransactions || [])
+      .filter((txn) => {
+        if (linkedSourceIds.has(txn.id)) return false;
+        const key = signature({
+          party_id: txn.party_id,
+          entry_date: txn.txn_date,
+          entry_type: txn.txn_type,
+          amount_npr: txn.total ?? null,
+        });
+        const matchCount = legacyMatches.get(key) ?? 0;
+        if (matchCount > 0) {
+          legacyMatches.set(key, matchCount - 1);
+          return false;
+        }
+        const baseKey = baseSignature({
+          party_id: txn.party_id,
+          entry_date: txn.txn_date,
+          entry_type: txn.txn_type,
+        });
+        const hiddenMatchCount = hiddenLegacyMatches.get(baseKey) ?? 0;
+        if (hiddenMatchCount > 0) {
+          hiddenLegacyMatches.set(baseKey, hiddenMatchCount - 1);
+          return false;
+        }
+        return true;
+      })
+      .filter((txn) => !search || (txn.remark || '').toLowerCase().includes(search))
+      .map((txn) => ({
+        id: `usd-${txn.id}`,
+        entry_date: txn.txn_date,
+        entry_type: txn.txn_type,
+        amount_npr: txn.total ?? null,
+        remark: txn.remark,
+        nepali_account_id: null,
+        source_transaction_id: txn.id,
+        party_id: txn.party_id,
+        created_at: txn.created_at,
+        party_name: txn.parties?.party_name || '',
+        nepali_account_name: null,
+        can_view_amount: txn.can_view_amount,
+      }));
+    return [...ledgerRows, ...missingUsdRows];
+  }, [transactionsData?.transactions, usdTransactions, selectedNprAccountId, remarkSearch]);
   const transferDatePreset: DatePreset = dateQuickFilter === 'today' ? 'today'
     : dateQuickFilter === '7days' ? 'last7'
     : dateQuickFilter === '30days' ? 'last30'
@@ -105,17 +179,12 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
     remarkSearch: remarkSearch.trim() || undefined,
   });
   const { isAdmin } = useUserRole();
-  const visibleTransfers = useMemo(() => {
-    const assignedAccountIds = new Set((nepaliAccounts || []).map((account) => account.id));
-    return isAdmin
-      ? transfers || []
-      : (transfers || []).filter((transfer) =>
-        !!transfer.from_account_id
-        && !!transfer.to_account_id
-        && assignedAccountIds.has(transfer.from_account_id)
-        && assignedAccountIds.has(transfer.to_account_id)
-      );
-  }, [transfers, nepaliAccounts, isAdmin]);
+  const accessibleNprAccountIds = useMemo(
+    () => new Set((allAccessibleNepaliAccounts || []).map((account) => account.id)),
+    [allAccessibleNepaliAccounts],
+  );
+  const visibleTransfers = transfers || [];
+  const activityLoading = isLoading || usdTransactionsLoading || transfersLoading;
   const {
     data: nprBalanceHistory,
     isLoading: nprBalanceHistoryLoading,
@@ -128,6 +197,7 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
 
   const updateMutation = useUpdatePartyTransaction();
   const deleteMutation = useDeletePartyTransaction();
+  const deleteLinkedTransaction = useDeleteTransaction();
   const deleteTransferMutation = useDeleteNprTransfer();
   const updateTransferMutation = useUpdateNprTransfer();
 
@@ -207,7 +277,11 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    await deleteMutation.mutateAsync(deleteTarget.id);
+    if (deleteTarget.source_transaction_id) {
+      await deleteLinkedTransaction.mutateAsync(deleteTarget.source_transaction_id);
+    } else {
+      await deleteMutation.mutateAsync(deleteTarget.id);
+    }
     setDeleteTarget(null);
   };
 
@@ -227,7 +301,7 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
     | { kind: 'transaction'; item: PartyTransactionWithDetails }
     | { kind: 'transfer'; item: NprTransfer };
   const activityRows = useMemo<ActivityRow[]>(() => {
-    const transactionRows: ActivityRow[] = (transactionsData?.transactions || [])
+    const transactionRows: ActivityRow[] = allPartyTransactions
       .filter((txn) => activityType === 'ALL' || (activityType === 'RECEIVABLE' && txn.entry_type === 'OUTGOING') || (activityType === 'PAYABLE' && txn.entry_type === 'INCOMING'))
       .map((item) => ({ kind: 'transaction', item }));
     const transferRows: ActivityRow[] = activityType === 'RECEIVABLE' || activityType === 'PAYABLE' || selectedPartyId
@@ -240,34 +314,27 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
         || b.item.created_at.localeCompare(a.item.created_at)
         || keyOf(b).localeCompare(keyOf(a));
     });
-  }, [transactionsData?.transactions, visibleTransfers, activityType, selectedPartyId]);
+  }, [allPartyTransactions, visibleTransfers, activityType, selectedPartyId]);
   const totalActivityPages = Math.max(1, Math.ceil(activityRows.length / 50));
   const visibleActivityRows = activityRows.slice((currentPage - 1) * 50, currentPage * 50);
 
   const handleExportCsv = async () => {
     setIsExporting(true);
     try {
-      const transactions = await fetchAllPartyTransactions({
-        dateFrom: dateRange.from,
-        dateTo: dateRange.to,
-        partyId: selectedPartyId || undefined,
-        nepaliAccountId: selectedNprAccountId,
-        remarkSearch: remarkSearch.trim() || undefined,
-      });
       const rows = [
-        ...transactions
+        ...allPartyTransactions
           .filter((txn) => activityType === 'ALL' || (activityType === 'RECEIVABLE' && txn.entry_type === 'OUTGOING') || (activityType === 'PAYABLE' && txn.entry_type === 'INCOMING'))
           .map((txn) => ({
             date: txn.entry_date,
             createdAt: txn.created_at,
             id: txn.id,
-            values: [txn.entry_date, txn.party_name, getEntryTypeLabel(txn.entry_type), txn.amount_npr, txn.nepali_account_name || 'None', txn.remark || ''],
+            values: [txn.entry_date, txn.party_name, getEntryTypeLabel(txn.entry_type), txn.can_view_amount === false ? '••••••' : txn.amount_npr ?? '••••••', txn.nepali_account_name || 'None', txn.remark || ''],
           })),
         ...(activityType === 'RECEIVABLE' || activityType === 'PAYABLE' || selectedPartyId ? [] : visibleTransfers.map((transfer) => ({
           date: transfer.transfer_date,
           createdAt: transfer.created_at,
           id: transfer.source_id,
-          values: [transfer.transfer_date, `${transfer.from_account_name} → ${transfer.to_account_name}`, 'Transfer', transfer.amount_npr, `From: ${transfer.from_account_name}; To: ${transfer.to_account_name}`, transfer.remark || ''],
+          values: [transfer.transfer_date, `${transfer.from_account_name} → ${transfer.to_account_name}`, 'Transfer', transfer.can_view_amount === false ? '••••••' : transfer.amount_npr ?? '••••••', `From: ${transfer.from_account_name}; To: ${transfer.to_account_name}`, transfer.remark || ''],
         }))),
       ];
       if (!rows.length) {
@@ -455,7 +522,7 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
           </div>
         </div>
           <div className="mb-4 flex justify-end">
-            <Button variant="outline" size="sm" onClick={handleExportCsv} disabled={isExporting || isLoading || transfersLoading}>
+            <Button variant="outline" size="sm" onClick={handleExportCsv} disabled={isExporting || activityLoading}>
               <Download className="mr-2 h-4 w-4" />
               {isExporting ? 'Exporting...' : 'Export CSV'}
             </Button>
@@ -489,7 +556,7 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading || transfersLoading ? (
+              {activityLoading ? (
                 [...Array(5)].map((_, i) => (
                   <TableRow key={i}>
                     {[...Array(8)].map((_, j) => (
@@ -515,15 +582,16 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
                     <TableCell className="whitespace-nowrap">{format(new Date(txn.entry_date), 'MMM d, yyyy')}</TableCell>
                     <TableCell className="font-medium">{txn.party_name}</TableCell>
                     <TableCell><StatusBadge variant={getEntryTypeVariant(txn.entry_type)}>{getEntryTypeLabel(txn.entry_type)}</StatusBadge></TableCell>
-                    <TableCell className="text-right font-mono">{formatNPR(txn.amount_npr)}</TableCell>
+                    <TableCell className="text-right font-mono">{txn.can_view_amount === false ? '••••••' : txn.amount_npr == null ? '••••••' : formatNPR(txn.amount_npr)}</TableCell>
                     <TableCell><span className={txn.nepali_account_name ? '' : 'text-muted-foreground'}>{txn.nepali_account_name || 'None'}</span></TableCell>
-                    <TableCell className="text-right font-mono">{!txn.nepali_account_id ? '—' : nprBalanceHistoryLoading ? <Skeleton className="ml-auto h-5 w-24" /> : nprBalanceHistoryError ? 'Unavailable' : partyAccountBalanceText(txn.id)}</TableCell>
+                    <TableCell className="text-right font-mono">{!txn.nepali_account_id ? '—' : !isAdmin && !accessibleNprAccountIds.has(txn.nepali_account_id) ? '••••••' : nprBalanceHistoryLoading ? <Skeleton className="ml-auto h-5 w-24" /> : nprBalanceHistoryError ? 'Unavailable' : partyAccountBalanceText(txn.id)}</TableCell>
                     <TableCell className="max-w-[200px] truncate" title={txn.remark || ''}>{txn.remark || '-'}</TableCell>
-                    <TableCell><DropdownMenu><DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}><Button variant="ghost" size="icon" className="h-8 w-8"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="bg-popover"><DropdownMenuItem onClick={(e) => { e.stopPropagation(); openEdit(txn); }}><Pencil className="h-4 w-4 mr-2" />Edit</DropdownMenuItem><DropdownMenuItem onClick={(e) => { e.stopPropagation(); setDeleteTarget(txn); }} className="text-destructive focus:text-destructive"><Trash2 className="h-4 w-4 mr-2" />Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu></TableCell>
+                    <TableCell>{txn.can_view_amount !== false && <DropdownMenu><DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}><Button variant="ghost" size="icon" className="h-8 w-8"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="bg-popover">{!txn.source_transaction_id && <DropdownMenuItem onClick={(e) => { e.stopPropagation(); openEdit(txn); }}><Pencil className="h-4 w-4 mr-2" />Edit</DropdownMenuItem>}<DropdownMenuItem onClick={(e) => { e.stopPropagation(); setDeleteTarget(txn); }} className="text-destructive focus:text-destructive"><Trash2 className="h-4 w-4 mr-2" />Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</TableCell>
                   </TableRow>;
                 })() : (() => {
-                  const transfer = row.item;
-                  return <TableRow key={`transfer-${transfer.source_id}`}><TableCell className="whitespace-nowrap">{format(new Date(transfer.transfer_date), 'MMM d, yyyy')}</TableCell><TableCell className="font-medium">{transfer.from_account_name} → {transfer.to_account_name}</TableCell><TableCell><StatusBadge variant="settled"><ArrowRightLeft className="mr-1 h-3 w-3" />Transfer</StatusBadge></TableCell><TableCell className="text-right font-mono">{formatNPR(transfer.amount_npr)}</TableCell><TableCell>From: {transfer.from_account_name}<br />To: {transfer.to_account_name}</TableCell><TableCell className="text-right font-mono text-xs">{nprBalanceHistoryLoading ? <Skeleton className="ml-auto h-5 w-24" /> : nprBalanceHistoryError ? 'Unavailable' : <><div>From: {transfer.from_account_id ? nprBalanceHistory?.transferBalanceAfter[transfer.source_id]?.from != null ? formatNPR(nprBalanceHistory.transferBalanceAfter[transfer.source_id].from!) : '—' : '—'}</div><div>To: {transfer.to_account_id ? nprBalanceHistory?.transferBalanceAfter[transfer.source_id]?.to != null ? formatNPR(nprBalanceHistory.transferBalanceAfter[transfer.source_id].to!) : '—' : '—'}</div></>}</TableCell><TableCell className="max-w-[200px] truncate">{transfer.remark || '-'}</TableCell><TableCell>{isAdmin && <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-8 w-8"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="bg-popover"><DropdownMenuItem onClick={() => openTransferEdit(transfer)}><Pencil className="h-4 w-4 mr-2" />Edit</DropdownMenuItem><DropdownMenuItem onClick={() => setDeleteTransfer(transfer)} className="text-destructive focus:text-destructive"><Trash2 className="h-4 w-4 mr-2" />Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</TableCell></TableRow>;
+                   const transfer = row.item;
+                   const canViewAmount = isAdmin || transfer.can_view_amount;
+                   return <TableRow key={`transfer-${transfer.source_id}`}><TableCell className="whitespace-nowrap">{format(new Date(transfer.transfer_date), 'MMM d, yyyy')}</TableCell><TableCell className="font-medium">{transfer.from_account_name} → {transfer.to_account_name}</TableCell><TableCell><StatusBadge variant="settled"><ArrowRightLeft className="mr-1 h-3 w-3" />Transfer</StatusBadge></TableCell><TableCell className="text-right font-mono">{canViewAmount && transfer.amount_npr != null ? formatNPR(transfer.amount_npr) : '••••••'}</TableCell><TableCell>From: {transfer.from_account_name}<br />To: {transfer.to_account_name}</TableCell><TableCell className="text-right font-mono text-xs">{nprBalanceHistoryLoading ? <Skeleton className="ml-auto h-5 w-24" /> : nprBalanceHistoryError ? 'Unavailable' : <><div>From: {!transfer.from_account_id ? '—' : !isAdmin && !accessibleNprAccountIds.has(transfer.from_account_id) ? '••••••' : nprBalanceHistory?.transferBalanceAfter[transfer.source_id]?.from != null ? formatNPR(nprBalanceHistory.transferBalanceAfter[transfer.source_id].from!) : '—'}</div><div>To: {!transfer.to_account_id ? '—' : !isAdmin && !accessibleNprAccountIds.has(transfer.to_account_id) ? '••••••' : nprBalanceHistory?.transferBalanceAfter[transfer.source_id]?.to != null ? formatNPR(nprBalanceHistory.transferBalanceAfter[transfer.source_id].to!) : '—'}</div></>}</TableCell><TableCell className="max-w-[200px] truncate">{transfer.remark || '-'}</TableCell><TableCell>{isAdmin && !transfer.is_orphaned && <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-8 w-8"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="bg-popover"><DropdownMenuItem onClick={() => openTransferEdit(transfer)}><Pencil className="h-4 w-4 mr-2" />Edit</DropdownMenuItem><DropdownMenuItem onClick={() => setDeleteTransfer(transfer)} className="text-destructive focus:text-destructive"><Trash2 className="h-4 w-4 mr-2" />Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</TableCell></TableRow>;
                 })())
               )}
             </TableBody>

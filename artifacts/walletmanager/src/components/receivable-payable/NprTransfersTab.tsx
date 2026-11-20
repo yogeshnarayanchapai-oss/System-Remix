@@ -18,6 +18,7 @@ import { format, parseISO } from 'date-fns';
 import { CalendarIcon } from 'lucide-react';
 import { useNprTransfers, DatePreset, NprTransfer } from '@/hooks/useNprTransfers';
 import { useNepaliAccounts, useDeleteNprTransfer, useUpdateNprTransfer } from '@/hooks/useNepaliAccounts';
+import { useUserRole } from '@/hooks/useUserRole';
 import { formatNPR } from '@/lib/format';
 import { useNprAccountBalanceHistory } from '@/hooks/useAccountBalanceHistory';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
@@ -49,6 +50,9 @@ export function NprTransfersTab() {
   const [editRemark, setEditRemark] = useState('');
 
   const { data: nepaliAccounts } = useNepaliAccounts(true);
+  const { data: allAccessibleAccounts } = useNepaliAccounts();
+  const { isAdmin } = useUserRole();
+  const accessibleAccountIds = new Set((allAccessibleAccounts || []).map((account) => account.id));
   const deleteMutation = useDeleteNprTransfer();
   const updateMutation = useUpdateNprTransfer();
 
@@ -83,7 +87,7 @@ export function NprTransfersTab() {
         transfer.transfer_date,
         transfer.from_account_name,
         transfer.to_account_name,
-        transfer.amount_npr,
+        isAdmin || transfer.can_view_amount ? transfer.amount_npr ?? '••••••' : '••••••',
         transfer.remark || '',
       ]),
     );
@@ -108,7 +112,7 @@ export function NprTransfersTab() {
     setEditDate(transfer.transfer_date);
     setEditFromAccountId(transfer.from_account_id);
     setEditToAccountId(transfer.to_account_id);
-    setEditAmount(String(transfer.amount_npr));
+    setEditAmount(String(transfer.amount_npr ?? ''));
     setEditRemark(transfer.remark || '');
   };
 
@@ -326,19 +330,21 @@ export function NprTransfersTab() {
                       <TableCell className="font-medium">{transfer.from_account_name}</TableCell>
                       <TableCell className="font-medium">{transfer.to_account_name}</TableCell>
                       <TableCell className="text-right font-mono">
-                        {formatNPR(transfer.amount_npr)}
+                        {isAdmin || transfer.can_view_amount
+                          ? transfer.amount_npr == null ? '••••••' : formatNPR(transfer.amount_npr)
+                          : '••••••'}
                       </TableCell>
                       <TableCell className="text-right font-mono text-xs">
                         <div className="flex flex-col items-end gap-1">
                           <div className="flex items-center gap-1">
                             <span>From:</span>
-                            {!transfer.from_account_id ? '—' : nprBalanceHistoryLoading
+                            {!transfer.from_account_id ? '—' : !isAdmin && !accessibleAccountIds.has(transfer.from_account_id) ? '••••••' : nprBalanceHistoryLoading
                               ? <Skeleton className="h-4 w-24" />
                               : nprBalanceHistoryError ? 'Unavailable' : transferBalanceText(transfer.source_id, 'from')}
                           </div>
                           <div className="flex items-center gap-1">
                             <span>To:</span>
-                            {!transfer.to_account_id ? '—' : nprBalanceHistoryLoading
+                            {!transfer.to_account_id ? '—' : !isAdmin && !accessibleAccountIds.has(transfer.to_account_id) ? '••••••' : nprBalanceHistoryLoading
                               ? <Skeleton className="h-4 w-24" />
                               : nprBalanceHistoryError ? 'Unavailable' : transferBalanceText(transfer.source_id, 'to')}
                           </div>
@@ -348,6 +354,11 @@ export function NprTransfersTab() {
                         {transfer.remark || '-'}
                       </TableCell>
                       <TableCell>
+                        {!transfer.is_orphaned && (isAdmin || (
+                          !!transfer.from_account_id && !!transfer.to_account_id &&
+                          accessibleAccountIds.has(transfer.from_account_id) &&
+                          accessibleAccountIds.has(transfer.to_account_id)
+                        )) &&
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="icon" className="h-8 w-8">
@@ -367,7 +378,7 @@ export function NprTransfersTab() {
                               Delete
                             </DropdownMenuItem>
                           </DropdownMenuContent>
-                        </DropdownMenu>
+                        </DropdownMenu>}
                       </TableCell>
                     </TableRow>
                   ))

@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
 import { Users, ArrowUpDown, TrendingUp } from 'lucide-react';
 import { startOfWeek, startOfMonth, subMonths, endOfMonth, format } from 'date-fns';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -8,7 +9,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
-import { useSensitiveDataVisibility } from '@/hooks/useSensitiveDataVisibility';
 import { formatUSD } from '@/lib/format';
 
 type DatePreset = 'this_week' | 'this_month' | 'last_month' | 'all';
@@ -38,56 +38,30 @@ function getDateRange(preset: DatePreset): { from?: string; to?: string } {
 }
 
 function usePartyAnalytics(preset: DatePreset) {
+  const { user } = useAuth();
   const { from, to } = getDateRange(preset);
 
   return useQuery({
-    queryKey: ['party-analytics', preset, from, to],
+    queryKey: ['party-analytics', user?.id, preset, from, to],
+    enabled: !!user?.id,
     queryFn: async () => {
-      // Fetch all transactions with pagination
-      let allTxns: Array<{ party_id: string; amount: number; txn_type: string; txn_date: string }> = [];
-      let page = 0;
-      const pageSize = 1000;
-
-      while (true) {
-        let query = supabase
-          .from('transactions')
-          .select('party_id, amount, txn_type, txn_date')
-          .range(page * pageSize, (page + 1) * pageSize - 1);
-
-        if (from) query = query.gte('txn_date', from);
-        if (to) query = query.lte('txn_date', to);
-
-        const { data: batch, error } = await query;
-        if (error) throw error;
-        if (!batch || batch.length === 0) break;
-        allTxns.push(...batch);
-        if (batch.length < pageSize) break;
-        page++;
-      }
-
-      // Fetch parties
-      const { data: parties, error: pErr } = await supabase
-        .from('parties')
-        .select('id, party_name');
-      if (pErr) throw pErr;
-
-      const partyMap = new Map(parties?.map(p => [p.id, p.party_name]) || []);
-
-      // Aggregate per party
-      const agg = new Map<string, { count: number; volume: number }>();
-      for (const txn of allTxns) {
-        const existing = agg.get(txn.party_id) || { count: 0, volume: 0 };
-        existing.count += 1;
-        existing.volume += txn.amount;
-        agg.set(txn.party_id, existing);
-      }
-
-      return Array.from(agg.entries()).map(([partyId, stats]) => ({
-        partyId,
-        partyName: partyMap.get(partyId) || 'Unknown',
-        count: stats.count,
-        volume: stats.volume,
-        avgPerTxn: stats.count > 0 ? stats.volume / stats.count : 0,
+      const { data, error } = await (supabase as any).rpc('walletmanager_party_analytics', {
+        start_date: from ?? null,
+        end_date: to ?? null,
+      });
+      if (error) throw error;
+      return (data || []).map((row: {
+        party_id: string;
+        party_name: string;
+        txn_count: number | string;
+        volume: number | string;
+        avg_per_txn: number | string;
+      }) => ({
+        partyId: row.party_id,
+        partyName: row.party_name,
+        count: Number(row.txn_count) || 0,
+        volume: Number(row.volume) || 0,
+        avgPerTxn: Number(row.avg_per_txn) || 0,
       }));
     },
   });
@@ -97,7 +71,6 @@ export function PartyAnalytics() {
   const [preset, setPreset] = useState<DatePreset>('this_month');
   const [sortMode, setSortMode] = useState<SortMode>('volume');
   const { data, isLoading } = usePartyAnalytics(preset);
-  const { isVisible: showSensitive, MASK } = useSensitiveDataVisibility();
 
   const sorted = useMemo(() => {
     if (!data) return [];
@@ -158,10 +131,10 @@ export function PartyAnalytics() {
               Parties: <strong className="text-foreground">{sorted.length}</strong>
             </span>
             <span className="text-muted-foreground">
-              Txns: <strong className="text-foreground">{showSensitive ? totalCount : MASK}</strong>
+              Txns: <strong className="text-foreground">{totalCount}</strong>
             </span>
             <span className="text-muted-foreground">
-              Vol: <strong className="text-foreground">{showSensitive ? formatUSD(totalVolume) : MASK}</strong>
+              Vol: <strong className="text-foreground">{formatUSD(totalVolume)}</strong>
             </span>
           </div>
         </div>
@@ -213,12 +186,12 @@ export function PartyAnalytics() {
                     <TableRow key={party.partyId}>
                       <TableCell className="text-muted-foreground">{i + 1}</TableCell>
                       <TableCell className="font-medium">{party.partyName}</TableCell>
-                      <TableCell className="text-right">{showSensitive ? party.count : MASK}</TableCell>
+                      <TableCell className="text-right">{party.count}</TableCell>
                       <TableCell className="text-right font-semibold currency-positive">
-                        {showSensitive ? formatUSD(party.volume) : MASK}
+                        {formatUSD(party.volume)}
                       </TableCell>
                       <TableCell className="text-right">
-                        {showSensitive ? formatUSD(party.avgPerTxn) : MASK}
+                        {formatUSD(party.avgPerTxn)}
                       </TableCell>
                       <TableCell className="text-center">
                         {tag ? (

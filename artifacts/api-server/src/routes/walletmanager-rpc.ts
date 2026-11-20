@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   db,
@@ -32,6 +32,65 @@ function userFrom(res: any): WalletManagerUser {
   return res.locals.walletManagerUser as WalletManagerUser;
 }
 
+async function getEffectivePartyLedgerEntries() {
+  const [ledgerEntries, usdTransactions] = await Promise.all([
+    db.select({
+      partyId: walletPartyTransactions.partyId,
+      entryType: walletPartyTransactions.entryType,
+      amountNpr: walletPartyTransactions.amountNpr,
+      entryDate: walletPartyTransactions.entryDate,
+      createdAt: walletPartyTransactions.createdAt,
+      sourceTransactionId: walletPartyTransactions.sourceTransactionId,
+    }).from(walletPartyTransactions),
+    db.select({
+      id: walletTransactions.id,
+      partyId: walletTransactions.partyId,
+      entryType: walletTransactions.txnType,
+      amountNpr: walletTransactions.total,
+      entryDate: walletTransactions.txnDate,
+      createdAt: walletTransactions.createdAt,
+    }).from(walletTransactions),
+  ]);
+
+  const linkedTransactionIds = new Set(
+    ledgerEntries.map((entry) => entry.sourceTransactionId).filter((id): id is string => !!id),
+  );
+  const legacyMatches = new Map<string, number>();
+  const signature = (partyId: string, entryDate: unknown, entryType: string, amount: unknown) =>
+    `${partyId}|${String(entryDate)}|${entryType}|${Number(amount).toFixed(2)}`;
+  for (const entry of ledgerEntries) {
+    if (entry.sourceTransactionId) continue;
+    const key = signature(entry.partyId, entry.entryDate, entry.entryType, entry.amountNpr);
+    legacyMatches.set(key, (legacyMatches.get(key) ?? 0) + 1);
+  }
+
+  const missingUsdEntries = [];
+  for (const transaction of usdTransactions) {
+    if (!transaction.partyId || linkedTransactionIds.has(transaction.id)) continue;
+    const key = signature(
+      transaction.partyId,
+      transaction.entryDate,
+      transaction.entryType,
+      transaction.amountNpr,
+    );
+    const legacyMatchCount = legacyMatches.get(key) ?? 0;
+    if (legacyMatchCount > 0) {
+      legacyMatches.set(key, legacyMatchCount - 1);
+      continue;
+    }
+    missingUsdEntries.push({
+      partyId: transaction.partyId,
+      entryType: transaction.entryType,
+      amountNpr: transaction.amountNpr,
+      entryDate: transaction.entryDate,
+      createdAt: transaction.createdAt,
+      sourceTransactionId: transaction.id,
+    });
+  }
+
+  return [...ledgerEntries, ...missingUsdEntries];
+}
+
 router.post("/walletmanager/rpc", requireWalletManagerAuth, async (req, res): Promise<void> => {
   const parsed = rpcBody.safeParse(req.body);
   if (!parsed.success) {
@@ -56,19 +115,58 @@ router.post("/walletmanager/rpc", requireWalletManagerAuth, async (req, res): Pr
       return;
     }
 
+    if (name === "walletmanager_party_analytics") {
+      const startDate = args.start_date;
+      const endDate = args.end_date;
+      const isValidDate = (value: unknown): value is string =>
+        typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+      if ((startDate != null && !isValidDate(startDate)) || (endDate != null && !isValidDate(endDate))) {
+        res.status(400).json({ data: null, error: { message: "A valid analytics date range is required." } });
+        return;
+      }
+      const conditions = [isNotNull(walletTransactions.partyId)];
+      if (isValidDate(startDate)) conditions.push(gte(walletTransactions.txnDate, startDate));
+      if (isValidDate(endDate)) conditions.push(lte(walletTransactions.txnDate, endDate));
+      const rows = await db.select({
+        partyId: walletTransactions.partyId,
+        partyName: walletParties.partyName,
+        count: sql<number>`count(*)::int`.as("txn_count"),
+        volume: sql<string>`coalesce(sum(${walletTransactions.amount}), 0)`.as("volume"),
+      }).from(walletTransactions)
+        .innerJoin(walletParties, eq(walletTransactions.partyId, walletParties.id))
+        .where(and(...conditions))
+        .groupBy(walletTransactions.partyId, walletParties.partyName);
+      const data = rows.map((row) => {
+        const count = Number(row.count) || 0;
+        const volume = Number(row.volume) || 0;
+        return {
+          party_id: row.partyId,
+          party_name: row.partyName,
+          txn_count: count,
+          volume,
+          avg_per_txn: count ? volume / count : 0,
+        };
+      });
+      res.json({ data, error: null });
+      return;
+    }
+
     if (name === "walletmanager_party_balance_totals") {
-      const nets = db.select({
-        partyId: walletPartyTransactions.partyId,
-        net: sql<string>`sum(case
-          when ${walletPartyTransactions.entryType} = 'OUTGOING' then ${walletPartyTransactions.amountNpr}
-          when ${walletPartyTransactions.entryType} = 'INCOMING' then -${walletPartyTransactions.amountNpr}
-          else 0 end)`.as("net"),
-      }).from(walletPartyTransactions).groupBy(walletPartyTransactions.partyId).as("party_nets");
-      const [totals] = await db.select({
-        receivable: sql<string>`coalesce(sum(greatest(${nets.net}, 0)), 0)`,
-        payable: sql<string>`coalesce(sum(greatest(-${nets.net}, 0)), 0)`,
-      }).from(nets);
-      res.json({ data: [totals], error: null });
+      const entries = await getEffectivePartyLedgerEntries();
+      const netByParty = new Map<string, number>();
+      for (const entry of entries) {
+        const amountCents = Math.round((Number(entry.amountNpr) || 0) * 100);
+        const signedAmount = entry.entryType === "OUTGOING" ? amountCents
+          : entry.entryType === "INCOMING" ? -amountCents
+          : 0;
+        netByParty.set(entry.partyId, (netByParty.get(entry.partyId) ?? 0) + signedAmount);
+      }
+      const totals = { receivable: 0, payable: 0 };
+      for (const net of netByParty.values()) {
+        if (net > 0) totals.receivable += net;
+        else if (net < 0) totals.payable += Math.abs(net);
+      }
+      res.json({ data: [{ receivable: totals.receivable / 100, payable: totals.payable / 100 }], error: null });
       return;
     }
 
@@ -166,26 +264,46 @@ router.post("/walletmanager/rpc", requireWalletManagerAuth, async (req, res): Pr
     }
 
     if (name === "walletmanager_party_balance_summary") {
-      const ledger = db.select({
-        partyId: walletPartyTransactions.partyId,
-        net: sql<string>`sum(case
-          when ${walletPartyTransactions.entryType} = 'OUTGOING' then ${walletPartyTransactions.amountNpr}
-          when ${walletPartyTransactions.entryType} = 'INCOMING' then -${walletPartyTransactions.amountNpr}
-          else 0 end)`.as("net"),
-        entryCount: sql<number>`count(*)`.as("entry_count"),
-        latestEntryDate: sql<Date | null>`max(${walletPartyTransactions.createdAt})`.as("latest_entry_date"),
-      }).from(walletPartyTransactions).groupBy(walletPartyTransactions.partyId).as("party_ledger");
-      const rows = await db.select({
-        party_id: walletParties.id,
-        party_name: walletParties.partyName,
-        receivable: sql<string>`greatest(coalesce(${ledger.net}, 0), 0)`,
-        payable: sql<string>`greatest(-coalesce(${ledger.net}, 0), 0)`,
-        net: sql<string>`coalesce(${ledger.net}, 0)`,
-        entry_count: sql<number>`coalesce(${ledger.entryCount}, 0)`,
-        latest_entry_date: ledger.latestEntryDate,
-      }).from(walletParties)
-        .leftJoin(ledger, eq(walletParties.id, ledger.partyId))
-        .orderBy(walletParties.partyName);
+      const [parties, entries] = await Promise.all([
+        db.select({ id: walletParties.id, partyName: walletParties.partyName }).from(walletParties),
+        getEffectivePartyLedgerEntries(),
+      ]);
+      const summaryByParty = new Map<string, {
+        netCents: number;
+        entryCount: number;
+        latestEntryDate: string | null;
+      }>();
+      for (const entry of entries) {
+        const current = summaryByParty.get(entry.partyId) ?? {
+          netCents: 0,
+          entryCount: 0,
+          latestEntryDate: null,
+        };
+        const amountCents = Math.round((Number(entry.amountNpr) || 0) * 100);
+        if (entry.entryType === "OUTGOING") current.netCents += amountCents;
+        else if (entry.entryType === "INCOMING") current.netCents -= amountCents;
+        current.entryCount += 1;
+        const createdAt = entry.createdAt ? new Date(entry.createdAt).toISOString() : null;
+        if (createdAt && (!current.latestEntryDate || createdAt > current.latestEntryDate)) {
+          current.latestEntryDate = createdAt;
+        }
+        summaryByParty.set(entry.partyId, current);
+      }
+      const rows = parties
+        .sort((a, b) => a.partyName.localeCompare(b.partyName))
+        .map((party) => {
+          const summary = summaryByParty.get(party.id);
+          const net = (summary?.netCents ?? 0) / 100;
+          return {
+            party_id: party.id,
+            party_name: party.partyName,
+            receivable: Math.max(net, 0),
+            payable: Math.max(-net, 0),
+            net,
+            entry_count: summary?.entryCount ?? 0,
+            latest_entry_date: summary?.latestEntryDate ?? null,
+          };
+        });
       res.json({ data: rows, error: null });
       return;
     }

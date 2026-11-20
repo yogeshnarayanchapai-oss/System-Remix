@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { supabase } from '@/integrations/supabase/client';
+import { supabase, withMaskedActivityRows } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 
 export interface TransactionFilters {
@@ -16,7 +16,7 @@ export interface PartyTransactionWithDetails {
   id: string;
   entry_date: string;
   entry_type: string;
-  amount_npr: number;
+  amount_npr: number | null;
   remark: string | null;
   nepali_account_id: string | null;
   source_transaction_id: string | null;
@@ -24,6 +24,7 @@ export interface PartyTransactionWithDetails {
   created_at: string;
   party_name: string;
   nepali_account_name: string | null;
+  can_view_amount?: boolean;
 }
 
 export function useAllPartyTransactions(filters: TransactionFilters) {
@@ -61,7 +62,7 @@ export async function fetchAllPartyTransactions(
   const allTransactions: PartyTransactionWithDetails[] = [];
 
   while (true) {
-    let query = supabase
+    let query = withMaskedActivityRows(supabase
       .from('party_transactions')
       .select(`
         id,
@@ -78,7 +79,7 @@ export async function fetchAllPartyTransactions(
       `)
       .order('entry_date', { ascending: false })
       .order('created_at', { ascending: false })
-      .order('id', { ascending: false });
+      .order('id', { ascending: false }));
 
     if (filters.dateFrom) query = query.gte('entry_date', filters.dateFrom);
     if (filters.dateTo) query = query.lte('entry_date', filters.dateTo);
@@ -105,6 +106,7 @@ export async function fetchAllPartyTransactions(
       created_at: entry.created_at,
       party_name: entry.parties?.party_name || '',
       nepali_account_name: entry.nepali_accounts?.name || null,
+      can_view_amount: entry.can_view_amount,
     }));
 
     allTransactions.push(...batch);

@@ -3,8 +3,8 @@ name: Wallet Manager role scopes
 description: Product rule for global totals versus role-scoped Wallet Manager data.
 ---
 
-All total and count summaries must include every account for every role. Transaction lists, account selection, NPR transaction entry, and transfers remain restricted by the user's assigned account access.
+All totals and counts include every account for every role. USD/NPR transaction, transfer, and party-ledger activity lists include all rows; amounts and per-account balances show for assigned accounts, and are masked otherwise. Entries with no account (`None`) show their amounts. Account lists, selectors, and writes remain access-scoped.
 
-**Why:** The user explicitly requested consistent all-account totals after seeing a global dashboard amount disagree with a role-scoped party ledger.
+**Why:** The user explicitly clarified that all roles need the same totals and complete activity history, but editors must not see amounts from accounts they cannot access.
 
-**How to apply:** Use server-side aggregate-only endpoints for global totals; do not loosen row-level account access to make totals global. Make it clear when a detail list only includes rows visible to the current user.
+**How to apply:** Return activity rows through the server's masked-activity path, redact inaccessible amounts before sending them, and keep account choice and mutation policies scoped. Serve cross-role report metrics as aggregate-only results, not unmasked transaction rows. Include unlinked USD entries in party-ledger views and aggregates without duplicating legacy matches.

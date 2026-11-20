@@ -94,12 +94,18 @@ class WalletManagerQuery implements PromiseLike<QueryResult> {
   private values?: Record<string, unknown> | Record<string, unknown>[];
   private conflict?: string;
   private singleMode?: "single" | "maybeSingle";
+  private includeMaskedRows = false;
 
   constructor(private readonly table: string) {}
 
   select(columns = "*"): this {
     this.selection = columns;
     this.selected = true;
+    return this;
+  }
+
+  withMaskedActivityRows(): this {
+    this.includeMaskedRows = true;
     return this;
   }
 
@@ -190,6 +196,7 @@ class WalletManagerQuery implements PromiseLike<QueryResult> {
           values: this.values,
           onConflict: this.conflict,
           single: this.singleMode,
+          includeMaskedRows: this.includeMaskedRows,
         }),
       });
       return body;
@@ -204,6 +211,11 @@ class WalletManagerQuery implements PromiseLike<QueryResult> {
   ): PromiseLike<TResult1 | TResult2> {
     return this.execute().then(onfulfilled ?? undefined, onrejected ?? undefined);
   }
+}
+
+export function withMaskedActivityRows<T>(query: T): T {
+  const walletManagerQuery = query as WalletManagerQuery;
+  return walletManagerQuery.withMaskedActivityRows() as T;
 }
 
 const authListeners = new Set<(event: string, session: Session | null) => void>();

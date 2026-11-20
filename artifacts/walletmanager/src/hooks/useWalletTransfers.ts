@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '@/integrations/supabase/client';
+import { supabase, withMaskedActivityRows } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { useAuth } from './useAuth';
 import { USD_ACCOUNT_BALANCE_HISTORY_QUERY_KEY } from './useAccountBalanceHistory';
@@ -18,12 +18,14 @@ export interface WalletTransfer {
   updated_at: string;
   from_wallet?: { id: string; paypal_name: string };
   to_wallet?: { id: string; paypal_name: string };
+  can_view_amount?: boolean;
 }
 
 interface TransferFilters {
   dateFrom?: string;
   dateTo?: string;
   walletId?: string;
+  includeAllActivity?: boolean;
 }
 
 export function useWalletTransfers(filters: TransferFilters = {}) {
@@ -41,6 +43,8 @@ export function useWalletTransfers(filters: TransferFilters = {}) {
         .order('transfer_date', { ascending: false })
         .order('created_at', { ascending: false })
         .order('id', { ascending: false });
+
+      if (filters.includeAllActivity) query = withMaskedActivityRows(query);
 
       if (filters.dateFrom) {
         query = query.gte('transfer_date', filters.dateFrom);
