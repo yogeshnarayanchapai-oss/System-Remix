@@ -99,8 +99,9 @@ export default function WalletAccounts() {
   const updateAccount = useUpdatePaypalAccount();
   const deleteAccount = useDeletePaypalAccount();
 
-  const { role } = useUserRole();
+  const { role, isEditor } = useUserRole();
   const isAdmin = user && role === "ADMIN";
+  const canViewWalletBalances = isEditor || showSensitive;
 
   const notifyAdmin = () => toast.error("Contact Admin to perform this action");
   const createEmail = useCreatePaypalEmail();
@@ -339,7 +340,7 @@ export default function WalletAccounts() {
                   <TableHead className="text-center">Emails</TableHead>
                   <TableHead className="text-right">
                     Balance
-                    {showSensitive && filteredAccounts.length > 0 && (
+                    {canViewWalletBalances && filteredAccounts.length > 0 && (
                       <div className="text-[11px] font-normal text-pink-500">
                         ${Math.round(filteredAccounts.reduce((sum, acc) => sum + getAuthoritativeBalanceForAccount(acc.id), 0)).toLocaleString()}
                       </div>
@@ -400,7 +401,7 @@ export default function WalletAccounts() {
                           {summary?.active_emails_count || 0}
                         </TableCell>
                         <TableCell className="text-right font-semibold">
-                          {showSensitive ? formatUSD(authoritativeBalance) : MASK}
+                          {canViewWalletBalances ? formatUSD(authoritativeBalance) : MASK}
                         </TableCell>
                         <TableCell className="text-muted-foreground max-w-[200px] truncate">
                           {account.note || '-'}

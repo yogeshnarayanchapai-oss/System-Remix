@@ -26,8 +26,9 @@ export function NepaliAccountsTab({ hideSmallBalances }: NepaliAccountsTabProps)
   const [deleteAccountId, setDeleteAccountId] = useState<string | null>(null);
   
   const { data: accounts, isLoading } = useNepaliAccountsWithBalances();
-  const { isAdmin } = useUserRole();
-  const { isVisible: showSensitive, MASK } = useSensitiveDataVisibility();
+  const { isEditor } = useUserRole();
+  const { isVisible: showSensitive } = useSensitiveDataVisibility();
+  const canViewNprBalances = isEditor || showSensitive;
   const updateAccount = useUpdateNepaliAccount();
   const deleteAccount = useDeleteNepaliAccount();
 
@@ -129,7 +130,7 @@ export function NepaliAccountsTab({ hideSmallBalances }: NepaliAccountsTabProps)
             <TableHeader>
               <TableRow>
                 <TableHead>Account Name</TableHead>
-                {isAdmin && <TableHead className="text-right">Available Balance</TableHead>}
+                {canViewNprBalances && <TableHead className="text-right">Available Balance</TableHead>}
                 <TableHead>Status</TableHead>
                 <TableHead className="w-[80px]">Actions</TableHead>
               </TableRow>
@@ -138,9 +139,9 @@ export function NepaliAccountsTab({ hideSmallBalances }: NepaliAccountsTabProps)
               {filteredAccounts.map((account) => (
                 <TableRow key={account.id}>
                   <TableCell className="font-medium">{account.name}</TableCell>
-                  {isAdmin && (
+                  {canViewNprBalances && (
                     <TableCell className="text-right font-semibold">
-                      {showSensitive ? formatNPR(getAvailableBalance(account)) : MASK}
+                      {formatNPR(getAvailableBalance(account))}
                     </TableCell>
                   )}
                   <TableCell>
