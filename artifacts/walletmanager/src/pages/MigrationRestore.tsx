@@ -64,6 +64,21 @@ type MigrationPreview = {
   };
 };
 
+async function restoreErrorMessage(error: unknown): Promise<string> {
+  if (error && typeof error === "object" && "context" in error) {
+    const context = (error as { context?: unknown }).context;
+    if (context instanceof Response) {
+      try {
+        const payload = await context.clone().json() as { error?: unknown };
+        if (typeof payload.error === "string") return payload.error;
+      } catch {
+        // Fall back to the client error message if the response is not JSON.
+      }
+    }
+  }
+  return error instanceof Error ? error.message : "Restore failed; no changes were kept.";
+}
+
 const money = (value: string) => `NPR ${new Intl.NumberFormat("en-NP", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -102,7 +117,7 @@ export default function MigrationRestore({ embedded = false }: { embedded?: bool
       const { data, error } = await supabase.functions.invoke("walletmanager-migration-restore", {
         body: { action: "apply", confirmation: "RESTORE_MISSING_ROWS" },
       });
-      if (error) throw error;
+      if (error) throw new Error(await restoreErrorMessage(error));
       return data as RestoreResult;
     },
     onSuccess: async (result) => {
@@ -170,7 +185,9 @@ export default function MigrationRestore({ embedded = false }: { embedded?: bool
           <Card className="border-destructive/50" data-testid="status-restore-error">
             <CardContent className="flex items-center gap-3 p-4 text-sm text-destructive">
               <AlertTriangle className="h-5 w-5 shrink-0" />
-              Restore was blocked or rolled back. No partial restore was kept; run the read-only check again.
+              {restoreMutation.error instanceof Error
+                ? restoreMutation.error.message
+                : "Restore was blocked or rolled back. No partial restore was kept; run the read-only check again."}
             </CardContent>
           </Card>
         )}

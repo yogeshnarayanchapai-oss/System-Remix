@@ -4,3 +4,4 @@
 - [Wallet Manager table names](walletmanager-table-names.md) — retain the `wm_` prefix to avoid collisions with the shared API database tables.
 - [Wallet Manager exchange rates](walletmanager-exchange-rates.md) — use the approved daily open USD/NPR source with attribution; Google Finance has no supported app API.
 - [Wallet Manager role scopes](walletmanager-role-scopes.md) — all summary totals include every account; transaction rows and account actions remain access-scoped.
+- [PostgreSQL timestamp comparisons](walletmanager-timestamp-comparisons.md) — compare returned `Date` values with epoch milliseconds; `String(Date)` drops the milliseconds and can falsely reject restored rows.

@@ -44,6 +44,7 @@ function optionalText(value: unknown): string | null {
 
 function timestamp(value: unknown): number | null {
   if (value == null || value === "") return null;
+  if (value instanceof Date) return value.getTime();
   const parsed = new Date(String(value)).getTime();
   return Number.isFinite(parsed) ? parsed : null;
 }
@@ -508,7 +509,13 @@ router.post(
 
       res.json(result);
     } catch (error) {
-      req.log.error({ error }, "Wallet Manager migration restore was blocked or rolled back");
+      const cause = error as Error & { code?: string; constraint?: string };
+      req.log.error({
+        errorName: cause.name,
+        errorMessage: cause.message,
+        errorCode: cause.code,
+        errorConstraint: cause.constraint,
+      }, "Wallet Manager migration restore was blocked or rolled back");
       res.status(409).json({
         error: error instanceof Error ? error.message : "Restore was blocked; no changes were kept.",
       });
