@@ -23,6 +23,7 @@ import NotFound from "./pages/NotFound";
 import NetworthDashboard from "./pages/networth/NetworthDashboard";
 import NetworthDatabase from "./pages/networth/NetworthDatabase";
 import NetworthSettings from "./pages/networth/NetworthSettings";
+import MigrationRestore from "./pages/MigrationRestore";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -89,6 +90,7 @@ function AppRoutes() {
       <Route path="/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />
       <Route path="/logs" element={<ProtectedRoute><AdminRoute><AccessLogs /></AdminRoute></ProtectedRoute>} />
       <Route path="/users" element={<ProtectedRoute><AdminRoute><UserManagement /></AdminRoute></ProtectedRoute>} />
+      <Route path="/migration-restore" element={<ProtectedRoute><AdminRoute><MigrationRestore /></AdminRoute></ProtectedRoute>} />
       <Route path="/networth" element={<ProtectedRoute><AdminRoute><NetworthDashboard /></AdminRoute></ProtectedRoute>} />
       <Route path="/networth/database" element={<ProtectedRoute><AdminRoute><NetworthDatabase /></AdminRoute></ProtectedRoute>} />
       <Route path="/networth/settings" element={<ProtectedRoute><AdminRoute><NetworthSettings /></AdminRoute></ProtectedRoute>} />

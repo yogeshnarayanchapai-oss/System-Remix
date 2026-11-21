@@ -14,6 +14,7 @@ import walletManagerAuthRouter from "./walletmanager-auth";
 import walletManagerDataRouter from "./walletmanager-data";
 import walletManagerRpcRouter from "./walletmanager-rpc";
 import walletManagerFunctionsRouter from "./walletmanager-functions";
+import walletManagerMigrationRestoreRouter from "./walletmanager-migration-restore";
 
 const router: IRouter = Router();
 
@@ -32,5 +33,6 @@ router.use(walletManagerAuthRouter);
 router.use(walletManagerDataRouter);
 router.use(walletManagerRpcRouter);
 router.use(walletManagerFunctionsRouter);
+router.use(walletManagerMigrationRestoreRouter);
 
 export default router;

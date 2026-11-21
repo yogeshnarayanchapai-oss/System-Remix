@@ -155,7 +155,7 @@ router.post("/walletmanager/auth/logout", (_req, res): void => {
   res.json({ success: true });
 });
 
-async function requireWalletManagerAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function requireWalletManagerAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {
   await requireWalletManagerAuth(req, res, async () => {
     if ((res.locals.walletManagerUser as WalletManagerUser).role !== "ADMIN") {
       res.status(403).json({ error: "Administrator access required." });
