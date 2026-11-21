@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { and, inArray, lte } from "drizzle-orm";
+import { and, inArray, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   db,
@@ -16,7 +16,10 @@ import { walletManagerMigrationRestoreData } from "../data/walletmanager-migrati
 import { requireWalletManagerAdmin } from "./walletmanager-auth";
 
 const router = Router();
-const requestSchema = z.object({ action: z.literal("preview") });
+const requestSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("preview") }),
+  z.object({ action: z.literal("apply"), confirmation: z.literal("RESTORE_MISSING_ROWS") }),
+]);
 const asRows = (rows: readonly Record<string, unknown>[]) =>
   rows as unknown as Array<Record<string, any>>;
 
@@ -135,17 +138,7 @@ function partyBalance(incomingCents: number, outgoingCents: number) {
   };
 }
 
-router.post(
-  "/walletmanager/functions/walletmanager-migration-restore",
-  requireWalletManagerAdmin,
-  async (req, res): Promise<void> => {
-    const parsed = requestSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: "Invalid migration preview request." });
-      return;
-    }
-
-    try {
+async function buildRestorePreview(queryDb: any): Promise<any> {
       const manifest = walletManagerMigrationRestoreData;
       const source = manifest.data;
       const transactions = asRows(source.transactions);
@@ -160,9 +153,9 @@ router.post(
         currentPartyTransactions,
         currentNepaliLedger,
       ] = await Promise.all([
-        db.select().from(walletTransactions).where(inArray(walletTransactions.id, transactionIds)),
-        db.select().from(walletPartyTransactions).where(inArray(walletPartyTransactions.id, partyTransactionIds)),
-        db.select().from(walletNepaliAccountLedger).where(inArray(walletNepaliAccountLedger.id, nepaliLedgerIds)),
+        queryDb.select().from(walletTransactions).where(inArray(walletTransactions.id, transactionIds)),
+        queryDb.select().from(walletPartyTransactions).where(inArray(walletPartyTransactions.id, partyTransactionIds)),
+        queryDb.select().from(walletNepaliAccountLedger).where(inArray(walletNepaliAccountLedger.id, nepaliLedgerIds)),
       ]);
 
       const transactionStatus = classifyRows(transactions, currentTransactions, transactionMatches);
@@ -192,26 +185,26 @@ router.post(
         linkedTransactions,
         linkedPartyTransactions,
       ] = await Promise.all([
-        db.select({ id: walletParties.id, partyName: walletParties.partyName })
+        queryDb.select({ id: walletParties.id, partyName: walletParties.partyName })
           .from(walletParties).where(inArray(walletParties.id, partyIds)),
-        db.select({ id: walletPaypalAccounts.id }).from(walletPaypalAccounts)
+        queryDb.select({ id: walletPaypalAccounts.id }).from(walletPaypalAccounts)
           .where(inArray(walletPaypalAccounts.id, paypalAccountIds)),
         paypalEmailIds.length
-          ? db.select({ id: walletPaypalEmails.id }).from(walletPaypalEmails)
+          ? queryDb.select({ id: walletPaypalEmails.id }).from(walletPaypalEmails)
             .where(inArray(walletPaypalEmails.id, paypalEmailIds))
           : Promise.resolve([]),
         userIds.length
-          ? db.select({ id: walletUsers.id }).from(walletUsers).where(inArray(walletUsers.id, userIds))
+          ? queryDb.select({ id: walletUsers.id }).from(walletUsers).where(inArray(walletUsers.id, userIds))
           : Promise.resolve([]),
-        db.select({ id: walletNepaliAccounts.id, name: walletNepaliAccounts.name,
+        queryDb.select({ id: walletNepaliAccounts.id, name: walletNepaliAccounts.name,
           openingBalanceNpr: walletNepaliAccounts.openingBalanceNpr })
           .from(walletNepaliAccounts).where(inArray(walletNepaliAccounts.id, nepaliAccountIds)),
         sourceTransactionIds.length
-          ? db.select({ id: walletTransactions.id }).from(walletTransactions)
+          ? queryDb.select({ id: walletTransactions.id }).from(walletTransactions)
             .where(inArray(walletTransactions.id, sourceTransactionIds))
           : Promise.resolve([]),
         sourcePartyTransactionIds.length
-          ? db.select({ id: walletPartyTransactions.id }).from(walletPartyTransactions)
+          ? queryDb.select({ id: walletPartyTransactions.id }).from(walletPartyTransactions)
             .where(inArray(walletPartyTransactions.id, sourcePartyTransactionIds))
           : Promise.resolve([]),
       ]);
@@ -244,9 +237,9 @@ router.post(
         manifest.expected_party_balances.map((row) => [row.party_id, row]),
       );
       const [affectedParties, currentPartyLedger] = await Promise.all([
-        db.select({ id: walletParties.id, partyName: walletParties.partyName })
+        queryDb.select({ id: walletParties.id, partyName: walletParties.partyName })
           .from(walletParties).where(inArray(walletParties.id, affectedPartyIds)),
-        db.select().from(walletPartyTransactions).where(and(
+        queryDb.select().from(walletPartyTransactions).where(and(
           inArray(walletPartyTransactions.partyId, affectedPartyIds),
           lte(walletPartyTransactions.entryDate, "2026-11-18"),
         )),
@@ -296,9 +289,9 @@ router.post(
       });
 
       const legacyAccount = manifest.expected_nepali_account;
-      const [nprAccount] = await db.select().from(walletNepaliAccounts)
+      const [nprAccount] = await queryDb.select().from(walletNepaliAccounts)
         .where(inArray(walletNepaliAccounts.id, [legacyAccount.id]));
-      const currentAccountLedger = await db.select().from(walletNepaliAccountLedger).where(and(
+      const currentAccountLedger = await queryDb.select().from(walletNepaliAccountLedger).where(and(
         inArray(walletNepaliAccountLedger.nepaliAccountId, [legacyAccount.id]),
         lte(walletNepaliAccountLedger.entryDate, "2026-11-18"),
       ));
@@ -324,7 +317,7 @@ router.post(
       const missingCount = transactionStatus.missing + partyTransactionStatus.missing + nepaliLedgerStatus.missing;
       const status = blocked ? "blocked" : missingCount === 0 ? "already_restored" : "ready_for_final_review";
 
-      res.json({
+      return {
         sourceExportGeneratedAt: manifest.source_generated_at,
         readOnly: true,
         status,
@@ -368,10 +361,135 @@ router.post(
           rowIdsConflictFree: noRowConflicts,
           balancesMatchLegacy,
         },
+      };
+}
+
+function timestampSql(value: string): any {
+  return sql`${value}::timestamptz`;
+}
+
+async function insertMissingRestoreRows(tx: any, preview: any): Promise<{
+  transactions: number;
+  partyTransactions: number;
+  nepaliAccountLedger: number;
+}> {
+  const source = walletManagerMigrationRestoreData.data;
+  const transactions = asRows(source.transactions);
+  const partyTransactions = asRows(source.party_transactions);
+  const nepaliLedger = asRows(source.nepali_account_ledger);
+
+  const insertTransactions = transactions.filter((row) => preview.tables.transactions.missingIds.includes(row.id));
+  const insertPartyTransactions = partyTransactions.filter((row) => preview.tables.partyTransactions.missingIds.includes(row.id));
+  const insertNepaliLedger = nepaliLedger.filter((row) => preview.tables.nepaliAccountLedger.missingIds.includes(row.id));
+
+  if (insertTransactions.length) {
+    await tx.insert(walletTransactions).values(insertTransactions.map((row) => ({
+      id: row.id,
+      txnDate: row.txn_date,
+      txnType: row.txn_type as "INCOMING" | "OUTGOING",
+      partyId: row.party_id,
+      paypalAccountId: row.paypal_account_id,
+      paypalEmailId: optionalText(row.paypal_email_id),
+      amount: row.amount,
+      rate: row.rate,
+      total: row.total,
+      remark: optionalText(row.remark),
+      referenceId: optionalText(row.reference_id),
+      createdBy: optionalText(row.created_by),
+      createdAt: timestampSql(row.created_at),
+      updatedAt: timestampSql(row.updated_at),
+      isSettled: row.is_settled === "t",
+      settledAt: optionalText(row.settled_at) ? timestampSql(row.settled_at) : null,
+      settlementNote: optionalText(row.settlement_note),
+    }))).onConflictDoNothing({ target: walletTransactions.id });
+  }
+
+  if (insertPartyTransactions.length) {
+    await tx.insert(walletPartyTransactions).values(insertPartyTransactions.map((row) => ({
+      id: row.id,
+      partyId: row.party_id,
+      entryDate: row.entry_date,
+      entryType: row.entry_type,
+      amountNpr: row.amount_npr,
+      remark: optionalText(row.remark),
+      sourceTransactionId: optionalText(row.source_transaction_id),
+      createdAt: timestampSql(row.created_at),
+      updatedAt: timestampSql(row.updated_at),
+      nepaliAccountId: optionalText(row.nepali_account_id),
+    }))).onConflictDoNothing({ target: walletPartyTransactions.id });
+  }
+
+  if (insertNepaliLedger.length) {
+    await tx.insert(walletNepaliAccountLedger).values(insertNepaliLedger.map((row) => ({
+      id: row.id,
+      nepaliAccountId: row.nepali_account_id,
+      entryDate: row.entry_date,
+      entryType: row.entry_type as "CREDIT" | "DEBIT" | "TRANSFER_IN" | "TRANSFER_OUT",
+      amountNpr: row.amount_npr,
+      sourceType: row.source_type as "PARTY_RECEIVE" | "PARTY_PAY" | "TRANSFER",
+      sourceId: optionalText(row.source_id),
+      remark: optionalText(row.remark),
+      createdAt: timestampSql(row.created_at),
+      updatedAt: timestampSql(row.updated_at),
+    }))).onConflictDoNothing({ target: walletNepaliAccountLedger.id });
+  }
+
+  return {
+    transactions: insertTransactions.length,
+    partyTransactions: insertPartyTransactions.length,
+    nepaliAccountLedger: insertNepaliLedger.length,
+  };
+}
+
+router.post(
+  "/walletmanager/functions/walletmanager-migration-restore",
+  requireWalletManagerAdmin,
+  async (req, res): Promise<void> => {
+    const parsed = requestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid migration restore request." });
+      return;
+    }
+
+    if (parsed.data.action === "preview") {
+      try {
+        res.json(await buildRestorePreview(db));
+      } catch (error) {
+        req.log.error({ error }, "Wallet Manager migration preview failed");
+        res.status(500).json({ error: "Could not generate the read-only migration preview." });
+      }
+      return;
+    }
+
+    try {
+      const result = await db.transaction(async (tx) => {
+        const before = await buildRestorePreview(tx);
+        if (before.status === "blocked") {
+          throw new Error("Restore blocked: IDs, references, or expected balances do not match.");
+        }
+        if (before.status === "already_restored") {
+          return {
+            status: "already_restored" as const,
+            inserted: { transactions: 0, partyTransactions: 0, nepaliAccountLedger: 0 },
+            preview: before,
+          };
+        }
+
+        const inserted = await insertMissingRestoreRows(tx, before);
+        const after = await buildRestorePreview(tx);
+        if (after.status !== "already_restored") {
+          throw new Error("Restore verification failed; transaction rolled back.");
+        }
+
+        return { status: "restored" as const, inserted, preview: after };
       });
+
+      res.json(result);
     } catch (error) {
-      req.log.error({ error }, "Wallet Manager migration preview failed");
-      res.status(500).json({ error: "Could not generate the read-only migration preview." });
+      req.log.error({ error }, "Wallet Manager migration restore was blocked or rolled back");
+      res.status(409).json({
+        error: error instanceof Error ? error.message : "Restore was blocked; no changes were kept.",
+      });
     }
   },
 );
