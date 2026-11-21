@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/button';
@@ -12,7 +13,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Plus, Pencil, Trash2, Settings as SettingsIcon, UserCog, FileText, RefreshCw, KeyRound } from 'lucide-react';
+import { Plus, Pencil, Trash2, Settings as SettingsIcon, UserCog, FileText, RefreshCw, KeyRound, Database } from 'lucide-react';
 import {
   useNetworthCategories, useSaveCategory, useDeleteCategory,
   useNetworthSettings, useSaveSettings, type NetworthCategory,
@@ -21,11 +22,19 @@ import { NETWORTH_GROUPS, type NetworthGroup, type NetworthType } from '@/lib/ne
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import UserManagement from '@/pages/UserManagement';
 import AccessLogs from '@/pages/AccessLogs';
+import MigrationRestore from '@/pages/MigrationRestore';
 import { SettingsModal } from '@/components/settings/SettingsModal';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { useQueryClient } from '@tanstack/react-query';
+
+const settingsTabValues = ['general', 'users', 'active-accounts', 'logs', 'migration-restore'] as const;
+type SettingsTab = typeof settingsTabValues[number];
+
+function isSettingsTab(value: string | null): value is SettingsTab {
+  return value !== null && (settingsTabValues as readonly string[]).includes(value);
+}
 
 export default function NetworthSettings() {
   const { data: categories = [] } = useNetworthCategories();
@@ -34,7 +43,15 @@ export default function NetworthSettings() {
   const deleteCategory = useDeleteCategory();
   const saveSettings = useSaveSettings();
 
-  const [tab, setTab] = useState('general');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const tab = isSettingsTab(requestedTab) ? requestedTab : 'general';
+  const setTab = (value: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (value === 'general') next.delete('tab');
+    else next.set('tab', value);
+    setSearchParams(next, { replace: true });
+  };
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Partial<NetworthCategory> | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -119,6 +136,10 @@ export default function NetworthSettings() {
           <TabsTrigger value="logs" className="gap-2">
             <FileText className="h-4 w-4" />
             Activity Logs
+          </TabsTrigger>
+          <TabsTrigger value="migration-restore" className="gap-2" data-testid="tab-migration-restore">
+            <Database className="h-4 w-4" />
+            Migration Restore
           </TabsTrigger>
         </TabsList>
 
@@ -257,6 +278,10 @@ export default function NetworthSettings() {
 
         <TabsContent value="logs">
           <AccessLogs embedded />
+        </TabsContent>
+
+        <TabsContent value="migration-restore" data-testid="tab-panel-migration-restore">
+          <MigrationRestore embedded />
         </TabsContent>
       </Tabs>
 

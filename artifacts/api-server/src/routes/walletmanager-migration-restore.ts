@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { randomUUID } from "node:crypto";
 import { and, inArray, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -10,6 +11,7 @@ import {
   walletPaypalAccounts,
   walletPaypalEmails,
   walletTransactions,
+  walletUserActivityLogs,
   walletUsers,
 } from "@workspace/db";
 import { walletManagerMigrationRestoreData } from "../data/walletmanager-migration-restore";
@@ -211,13 +213,13 @@ async function buildRestorePreview(queryDb: any): Promise<any> {
 
       const sourceTransactionIdSet = new Set(transactionIds);
       const sourcePartyTransactionIdSet = new Set(partyTransactionIds);
-      const linkedTransactionIdSet = new Set(linkedTransactions.map((row) => row.id));
-      const linkedPartyTransactionIdSet = new Set(linkedPartyTransactions.map((row) => row.id));
-      const partyIdSet = new Set(referencedParties.map((row) => row.id));
-      const paypalAccountIdSet = new Set(referencedPaypalAccounts.map((row) => row.id));
-      const paypalEmailIdSet = new Set(referencedPaypalEmails.map((row) => row.id));
-      const userIdSet = new Set(referencedUsers.map((row) => row.id));
-      const nepaliAccountIdSet = new Set(referencedNepaliAccounts.map((row) => row.id));
+      const linkedTransactionIdSet = new Set(linkedTransactions.map((row: { id: string }) => row.id));
+      const linkedPartyTransactionIdSet = new Set(linkedPartyTransactions.map((row: { id: string }) => row.id));
+      const partyIdSet = new Set(referencedParties.map((row: { id: string }) => row.id));
+      const paypalAccountIdSet = new Set(referencedPaypalAccounts.map((row: { id: string }) => row.id));
+      const paypalEmailIdSet = new Set(referencedPaypalEmails.map((row: { id: string }) => row.id));
+      const userIdSet = new Set(referencedUsers.map((row: { id: string }) => row.id));
+      const nepaliAccountIdSet = new Set(referencedNepaliAccounts.map((row: { id: string }) => row.id));
 
       const referenceIssues: string[] = [];
       if (partyIds.some((id) => !partyIdSet.has(id))) referenceIssues.push("Some party references are missing.");
@@ -244,7 +246,7 @@ async function buildRestorePreview(queryDb: any): Promise<any> {
           lte(walletPartyTransactions.entryDate, "2026-11-18"),
         )),
       ]);
-      const partyNames = new Map(affectedParties.map((party) => [party.id, party.partyName]));
+      const partyNames = new Map(affectedParties.map((party: { id: string; partyName: string }) => [party.id, party.partyName]));
       const totals = new Map(affectedPartyIds.map((id) => [id, { incoming: 0, outgoing: 0 }]));
       for (const row of currentPartyLedger) {
         const total = totals.get(row.partyId);
@@ -261,7 +263,11 @@ async function buildRestorePreview(queryDb: any): Promise<any> {
       }
 
       const partyBalancePreview = affectedPartyIds.map((partyId) => {
-        const current = currentPartyLedger.reduce((sum, row) => {
+        const current = currentPartyLedger.reduce((sum: { incoming: number; outgoing: number }, row: {
+          partyId: string;
+          entryType: string;
+          amountNpr: string | number;
+        }) => {
           if (row.partyId !== partyId) return sum;
           return {
             incoming: sum.incoming + (row.entryType === "INCOMING" ? cents(row.amountNpr) : 0),
@@ -323,11 +329,14 @@ async function buildRestorePreview(queryDb: any): Promise<any> {
         status,
         tables: {
           transactions: { source: transactionStatus.source, missing: transactionStatus.missing,
-            alreadyPresent: transactionStatus.alreadyPresent, conflicts: transactionStatus.conflicts.length },
+            alreadyPresent: transactionStatus.alreadyPresent, conflicts: transactionStatus.conflicts.length,
+            missingIds: transactionStatus.missingIds },
           partyTransactions: { source: partyTransactionStatus.source, missing: partyTransactionStatus.missing,
-            alreadyPresent: partyTransactionStatus.alreadyPresent, conflicts: partyTransactionStatus.conflicts.length },
+            alreadyPresent: partyTransactionStatus.alreadyPresent, conflicts: partyTransactionStatus.conflicts.length,
+            missingIds: partyTransactionStatus.missingIds },
           nepaliAccountLedger: { source: nepaliLedgerStatus.source, missing: nepaliLedgerStatus.missing,
-            alreadyPresent: nepaliLedgerStatus.alreadyPresent, conflicts: nepaliLedgerStatus.conflicts.length },
+            alreadyPresent: nepaliLedgerStatus.alreadyPresent, conflicts: nepaliLedgerStatus.conflicts.length,
+            missingIds: nepaliLedgerStatus.missingIds },
         },
         records: {
           usdTransactions: {
@@ -382,8 +391,8 @@ async function insertMissingRestoreRows(tx: any, preview: any): Promise<{
   const insertPartyTransactions = partyTransactions.filter((row) => preview.tables.partyTransactions.missingIds.includes(row.id));
   const insertNepaliLedger = nepaliLedger.filter((row) => preview.tables.nepaliAccountLedger.missingIds.includes(row.id));
 
-  if (insertTransactions.length) {
-    await tx.insert(walletTransactions).values(insertTransactions.map((row) => ({
+  const insertedTransactions = insertTransactions.length
+    ? await tx.insert(walletTransactions).values(insertTransactions.map((row) => ({
       id: row.id,
       txnDate: row.txn_date,
       txnType: row.txn_type as "INCOMING" | "OUTGOING",
@@ -401,11 +410,11 @@ async function insertMissingRestoreRows(tx: any, preview: any): Promise<{
       isSettled: row.is_settled === "t",
       settledAt: optionalText(row.settled_at) ? timestampSql(row.settled_at) : null,
       settlementNote: optionalText(row.settlement_note),
-    }))).onConflictDoNothing({ target: walletTransactions.id });
-  }
+    }))).onConflictDoNothing({ target: walletTransactions.id }).returning({ id: walletTransactions.id })
+    : [];
 
-  if (insertPartyTransactions.length) {
-    await tx.insert(walletPartyTransactions).values(insertPartyTransactions.map((row) => ({
+  const insertedPartyTransactions = insertPartyTransactions.length
+    ? await tx.insert(walletPartyTransactions).values(insertPartyTransactions.map((row) => ({
       id: row.id,
       partyId: row.party_id,
       entryDate: row.entry_date,
@@ -416,11 +425,11 @@ async function insertMissingRestoreRows(tx: any, preview: any): Promise<{
       createdAt: timestampSql(row.created_at),
       updatedAt: timestampSql(row.updated_at),
       nepaliAccountId: optionalText(row.nepali_account_id),
-    }))).onConflictDoNothing({ target: walletPartyTransactions.id });
-  }
+    }))).onConflictDoNothing({ target: walletPartyTransactions.id }).returning({ id: walletPartyTransactions.id })
+    : [];
 
-  if (insertNepaliLedger.length) {
-    await tx.insert(walletNepaliAccountLedger).values(insertNepaliLedger.map((row) => ({
+  const insertedNepaliLedger = insertNepaliLedger.length
+    ? await tx.insert(walletNepaliAccountLedger).values(insertNepaliLedger.map((row) => ({
       id: row.id,
       nepaliAccountId: row.nepali_account_id,
       entryDate: row.entry_date,
@@ -431,13 +440,13 @@ async function insertMissingRestoreRows(tx: any, preview: any): Promise<{
       remark: optionalText(row.remark),
       createdAt: timestampSql(row.created_at),
       updatedAt: timestampSql(row.updated_at),
-    }))).onConflictDoNothing({ target: walletNepaliAccountLedger.id });
-  }
+    }))).onConflictDoNothing({ target: walletNepaliAccountLedger.id }).returning({ id: walletNepaliAccountLedger.id })
+    : [];
 
   return {
-    transactions: insertTransactions.length,
-    partyTransactions: insertPartyTransactions.length,
-    nepaliAccountLedger: insertNepaliLedger.length,
+    transactions: insertedTransactions.length,
+    partyTransactions: insertedPartyTransactions.length,
+    nepaliAccountLedger: insertedNepaliLedger.length,
   };
 }
 
@@ -480,9 +489,22 @@ router.post(
         if (after.status !== "already_restored") {
           throw new Error("Restore verification failed; transaction rolled back.");
         }
+        const insertedTotal = inserted.transactions + inserted.partyTransactions + inserted.nepaliAccountLedger;
+        if (insertedTotal > 0) {
+          const actor = res.locals.walletManagerUser as { id: string; email: string };
+          await tx.insert(walletUserActivityLogs).values({
+            userId: actor.id,
+            userEmail: actor.email,
+            action: "MIGRATION_RESTORE_APPLIED",
+            entityType: "walletmanager_migration_restore",
+            entityId: randomUUID(),
+            changes: inserted,
+            meta: { sourceExportGeneratedAt: after.sourceExportGeneratedAt, status: after.status },
+          });
+        }
 
         return { status: "restored" as const, inserted, preview: after };
-      });
+      }, { isolationLevel: "serializable" });
 
       res.json(result);
     } catch (error) {

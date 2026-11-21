@@ -11,7 +11,6 @@ import {
   X,
   PiggyBank,
   Database,
-  UserCog,
   Settings as SettingsIcon
 } from 'lucide-react';
 import { useState } from 'react';
@@ -35,12 +34,6 @@ const networthItems = [
   { path: '/networth', label: 'Dashboard', icon: LayoutDashboard },
   { path: '/networth/database', label: 'Database', icon: Database },
   { path: '/networth/settings', label: 'Settings', icon: SettingsIcon },
-];
-
-const adminItems = [
-  { path: '/users', label: 'User Management', icon: UserCog },
-  { path: '/logs', label: 'Activity Logs', icon: BarChart3 },
-  { path: '/migration-restore', label: 'Migration Restore', icon: Database },
 ];
 
 export function AppSidebar() {
@@ -121,29 +114,6 @@ export function AppSidebar() {
 
                 {role === 'ADMIN' && (
                   <div className="pt-4">
-                    <div className="px-3 py-2 text-xs font-semibold uppercase tracking-wider text-sidebar-foreground/50">
-                      Admin Tools
-                    </div>
-                    {adminItems.map((item) => {
-                      const isActive = location.pathname === item.path;
-                      return (
-                        <Link
-                          key={item.path}
-                          to={item.path}
-                          onClick={() => setIsOpen(false)}
-                          data-testid={`link-admin-${item.label.toLowerCase().replaceAll(' ', '-')}`}
-                          className={cn(
-                            "flex items-center gap-3 rounded-lg px-3 py-2 ml-2 text-sm font-medium transition-colors",
-                            isActive
-                              ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                              : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-                          )}
-                        >
-                          <item.icon className="h-4 w-4" />
-                          {item.label}
-                        </Link>
-                      );
-                    })}
                     <div className="flex items-center gap-2 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-sidebar-foreground/50">
                       <PiggyBank className="h-4 w-4" />
                       Net Worth

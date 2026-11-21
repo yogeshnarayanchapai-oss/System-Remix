@@ -16,8 +16,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogClose } from '@/components/ui/dialog';
 import { toast } from 'sonner';
-import { Check, ChevronsUpDown, Users, Shield, Edit3, Plus, Key, UserX, UserCheck, Database } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Check, ChevronsUpDown, Users, Shield, Edit3, Plus, Key, UserX, UserCheck } from 'lucide-react';
 import { format } from 'date-fns';
 import { usePaypalAccounts } from '@/hooks/usePaypalAccounts';
 import { useNepaliAccounts } from '@/hooks/useNepaliAccounts';
@@ -287,14 +286,6 @@ export default function UserManagement({ embedded = false }: UserManagementProps
         <PageHeader
           title="User Management"
           description="Manage user roles and permissions"
-          actions={
-            <Button asChild variant="outline">
-              <Link to="/migration-restore" data-testid="link-migration-restore">
-                <Database className="mr-2 h-4 w-4" />
-                Migration restore preview
-              </Link>
-            </Button>
-          }
         />
       )}
 

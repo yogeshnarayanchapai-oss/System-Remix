@@ -1,11 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Database, RefreshCw, ShieldCheck } from "lucide-react";
-import { Link } from "react-router-dom";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck } from "lucide-react";
 import { AppLayout } from "@/components/layout/AppLayout";
-import { PageHeader } from "@/components/layout/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
@@ -15,6 +15,13 @@ type TablePlan = {
   missing: number;
   alreadyPresent: number;
   conflicts: number;
+  missingIds?: string[];
+};
+
+type RestoreResult = {
+  status: "restored" | "already_restored";
+  inserted: { transactions: number; partyTransactions: number; nepaliAccountLedger: number };
+  preview: MigrationPreview;
 };
 
 type MigrationPreview = {
@@ -73,7 +80,10 @@ const tableLabels: Array<{ key: keyof MigrationPreview["tables"]; label: string 
   { key: "nepaliAccountLedger", label: "NPR account ledger" },
 ];
 
-export default function MigrationRestore() {
+export default function MigrationRestore({ embedded = false }: { embedded?: boolean }) {
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [restoreResult, setRestoreResult] = useState<RestoreResult | null>(null);
+
   const previewQuery = useQuery({
     queryKey: ["walletmanager-migration-restore-preview"],
     queryFn: async (): Promise<MigrationPreview> => {
@@ -87,23 +97,34 @@ export default function MigrationRestore() {
     retry: false,
   });
 
+  const restoreMutation = useMutation({
+    mutationFn: async (): Promise<RestoreResult> => {
+      const { data, error } = await supabase.functions.invoke("walletmanager-migration-restore", {
+        body: { action: "apply", confirmation: "RESTORE_MISSING_ROWS" },
+      });
+      if (error) throw error;
+      return data as RestoreResult;
+    },
+    onSuccess: async (result) => {
+      setRestoreResult(result);
+      setConfirmOpen(false);
+      await previewQuery.refetch();
+    },
+  });
+
   const preview = previewQuery.data;
   const blocked = preview?.status === "blocked";
 
-  return (
-    <AppLayout>
-      <div className="space-y-6">
-        <PageHeader
-          title="Legacy Data Restore"
-          description="Compare the uploaded old-system export with this database before any restore."
-          actions={
-            <div className="flex gap-2">
-              <Button asChild variant="outline">
-                <Link to="/users" data-testid="link-user-management">
-                  <Database className="mr-2 h-4 w-4" />
-                  User management
-                </Link>
-              </Button>
+  const content = (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-xl font-semibold">Legacy Data Restore</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Compare the uploaded old-system export with this database before any restore.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
               <Button
                 onClick={() => void previewQuery.refetch()}
                 disabled={previewQuery.isFetching}
@@ -112,17 +133,25 @@ export default function MigrationRestore() {
                 <RefreshCw className={`mr-2 h-4 w-4 ${previewQuery.isFetching ? "animate-spin" : ""}`} />
                 {previewQuery.isFetching ? "Checking…" : "Run read-only check"}
               </Button>
-            </div>
-          }
-        />
+              {preview?.status === "ready_for_final_review" && (
+                <Button
+                  onClick={() => setConfirmOpen(true)}
+                  disabled={restoreMutation.isPending}
+                  data-testid="button-open-safe-restore-confirmation"
+                >
+                  Apply safe restore
+                </Button>
+              )}
+        </div>
+      </div>
 
         <Card className="border-amber-300 bg-amber-50/70 dark:border-amber-900 dark:bg-amber-950/20">
           <CardContent className="flex gap-3 p-4">
             <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-400" />
             <div className="space-y-1">
-              <p className="font-medium">Preview only — no database rows will be changed.</p>
+              <p className="font-medium">Nothing changes until you confirm the restore.</p>
               <p className="text-sm text-muted-foreground">
-                This checks IDs, references, and the balances against the Nov 18 legacy export. Any restore to a published database needs a separate final confirmation.
+                The preflight is read-only. The restore button appears only if IDs, references, and balances match the Nov 18 legacy export.
               </p>
             </div>
           </CardContent>
@@ -133,6 +162,31 @@ export default function MigrationRestore() {
             <CardContent className="flex items-center gap-3 p-4 text-sm text-destructive">
               <AlertTriangle className="h-5 w-5 shrink-0" />
               Could not check the current database. Confirm you are signed in as an admin and try again.
+            </CardContent>
+          </Card>
+        )}
+
+        {restoreMutation.isError && (
+          <Card className="border-destructive/50" data-testid="status-restore-error">
+            <CardContent className="flex items-center gap-3 p-4 text-sm text-destructive">
+              <AlertTriangle className="h-5 w-5 shrink-0" />
+              Restore was blocked or rolled back. No partial restore was kept; run the read-only check again.
+            </CardContent>
+          </Card>
+        )}
+
+        {restoreResult && (
+          <Card className="border-emerald-300 bg-emerald-50/70 dark:border-emerald-900 dark:bg-emerald-950/20" data-testid="status-restore-success">
+            <CardContent className="flex items-center gap-3 p-4">
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+              <div>
+                <p className="font-medium">
+                  {restoreResult.status === "already_restored" ? "All source rows were already present." : "Restore completed and verified."}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  Added {restoreResult.inserted.transactions} USD transactions, {restoreResult.inserted.partyTransactions} party-ledger rows, and {restoreResult.inserted.nepaliAccountLedger} NPR-ledger row. No existing rows were updated or deleted.
+                </p>
+              </div>
             </CardContent>
           </Card>
         )}
@@ -282,13 +336,50 @@ export default function MigrationRestore() {
                   <p key={issue} className="text-destructive" data-testid="text-reference-issue">{issue}</p>
                 ))}
                 <p className="border-t pt-3 text-muted-foreground">
-                  No rows were inserted, updated, or deleted. The preview only includes the exact missing IDs from the uploaded export; unrelated database rows are untouched.
+                  The restore inserts only these exact missing source IDs. Existing rows are never updated or deleted; any conflict or balance mismatch aborts the whole transaction. Unrelated newer rows are untouched.
                 </p>
               </CardContent>
             </Card>
           </>
         )}
-      </div>
-    </AppLayout>
+    </div>
+  );
+
+  return (
+    <>
+      {embedded ? content : <AppLayout>{content}</AppLayout>}
+      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Confirm safe restore</DialogTitle>
+            <DialogDescription>
+              This will add only the rows currently marked missing. Existing rows will not be edited or removed. The full operation rolls back if any ID conflict, missing reference, or balance mismatch is found.
+            </DialogDescription>
+          </DialogHeader>
+          {preview && (
+            <div className="space-y-1 rounded-md border p-3 text-sm">
+              <p>{preview.tables.transactions.missing} USD transactions</p>
+              <p>{preview.tables.partyTransactions.missing} party-ledger entries</p>
+              <p>{preview.tables.nepaliAccountLedger.missing} NPR account-ledger entry</p>
+              <p className="pt-2 font-medium">Raz Gupta payable after restore: {money(
+                preview.parties.find((party) => party.partyName === "Raz Gupta")?.projectedPayableNpr ?? "0",
+              )}</p>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmOpen(false)} disabled={restoreMutation.isPending}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => restoreMutation.mutate()}
+              disabled={restoreMutation.isPending || preview?.status !== "ready_for_final_review"}
+              data-testid="button-confirm-safe-restore"
+            >
+              {restoreMutation.isPending ? "Restoring…" : "Confirm and restore"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
