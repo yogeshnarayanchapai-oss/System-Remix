@@ -220,12 +220,14 @@ function readPolicy(tableName: string, user: WalletManagerUser): any | null {
 function writePolicy(tableName: string, action: string, user: WalletManagerUser): any | null {
   if (user.role === "ADMIN") return null;
   if (tableName === "party_transactions") {
-    // A linked USD transaction entry may be deleted with its source transaction
-    // when the editor has access to that wallet. Manual ledger edits still
-    // require access to the NPR account they belong to.
-    return action === "delete"
-      ? partyTransactionScope(user)
-      : accountScope(walletPartyTransactions.nepaliAccountId, user.nepaliAccountIds);
+    const unassignedManualEntry = and(
+      isNull(walletPartyTransactions.nepaliAccountId),
+      isNull(walletPartyTransactions.sourceTransactionId),
+    );
+    return or(
+      partyTransactionScope(user),
+      unassignedManualEntry,
+    );
   }
   if (tableName === "wallet_transfers") {
     return and(
@@ -242,22 +244,42 @@ function writePolicy(tableName: string, action: string, user: WalletManagerUser)
   return readPolicy(tableName, user);
 }
 
-function assertWritePolicy(
+async function assertWritePolicy(
   tableName: string,
   action: string,
   values: Record<string, unknown>[],
   user: WalletManagerUser,
-): void {
+): Promise<void> {
   if (user.role === "ADMIN") return;
   const denied = () => { throw new Error("You do not have permission to change this data."); };
   if (["paypal_accounts", "paypal_emails", "nepali_accounts", "user_account_access", "user_roles", "users",
     "access_logs", "active_accounts", "otp_sessions", "party_sessions"].includes(tableName)) denied();
+  if (tableName === "parties") {
+    if (action === "insert") return;
+    denied();
+  }
+  if (tableName === "networth_entries") return;
 
   const hasUsd = (id: unknown) => typeof id === "string" && user.paypalAccountIds.includes(id);
   const hasNpr = (id: unknown) => typeof id === "string" && user.nepaliAccountIds.includes(id);
   if (tableName === "user_activity_logs") {
     if (action === "insert" && values.every((row) => row.user_id === user.id)) return;
     denied();
+  }
+  const linkedSourceIds = tableName === "party_transactions"
+    ? [...new Set(values
+      .map((row) => row.source_transaction_id)
+      .filter((id): id is string => typeof id === "string"))]
+    : [];
+  const accessibleSourceIds = new Set<string>();
+  if (linkedSourceIds.length && user.paypalAccountIds.length) {
+    const accessibleSources = await db.select({ id: walletTransactions.id })
+      .from(walletTransactions)
+      .where(and(
+        inArray(walletTransactions.id, linkedSourceIds),
+        accountScope(walletTransactions.paypalAccountId, user.paypalAccountIds),
+      ));
+    for (const source of accessibleSources) accessibleSourceIds.add(source.id);
   }
   for (const row of values) {
     if (tableName === "transactions" && row.paypal_account_id !== undefined && !hasUsd(row.paypal_account_id)) denied();
@@ -272,10 +294,10 @@ function assertWritePolicy(
       if (row.from_wallet_id != null && !hasUsd(row.from_wallet_id)) denied();
       if (row.to_wallet_id != null && !hasUsd(row.to_wallet_id)) denied();
     }
-     if (tableName === "party_transactions") {
-       if (action === "insert" && !hasNpr(row.nepali_account_id)) denied();
-       if (row.nepali_account_id !== undefined && !hasNpr(row.nepali_account_id)) denied();
-     }
+    if (tableName === "party_transactions") {
+      if (row.nepali_account_id != null && !hasNpr(row.nepali_account_id)) denied();
+      if (row.source_transaction_id != null && !accessibleSourceIds.has(String(row.source_transaction_id))) denied();
+    }
     if (tableName === "nepali_account_ledger") {
       if (row.nepali_account_id !== undefined && !hasNpr(row.nepali_account_id)) denied();
       if (row.source_type === "TRANSFER") denied();
@@ -731,7 +753,7 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
 
     const rawValues = request.values === undefined ? [] : Array.isArray(request.values) ? request.values : [request.values];
     if (request.action === "insert" || request.action === "upsert") {
-      assertWritePolicy(request.table, request.action, rawValues, user);
+      await assertWritePolicy(request.table, request.action, rawValues, user);
       const values = rawValues.map((row) => rowToDatabaseNames(table, row));
       let query: any = db.insert(table).values(values);
       if (request.action === "upsert") {
@@ -756,7 +778,7 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
         res.status(400).json({ data: null, error: { message: "Updates require a filter." } });
         return;
       }
-      assertWritePolicy(request.table, request.action, rawValues, user);
+      await assertWritePolicy(request.table, request.action, rawValues, user);
       const values = rowToDatabaseNames(table, (rawValues[0] ?? {}) as Record<string, unknown>);
       let query: any = db.update(table).set(values).where(where);
       const returned = request.select ? await query.returning() : (await query, null);
@@ -768,7 +790,7 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
       res.status(400).json({ data: null, error: { message: "Deletes require a filter." } });
       return;
     }
-    assertWritePolicy(request.table, request.action, [], user);
+    await assertWritePolicy(request.table, request.action, [], user);
     let query: any = db.delete(table).where(where);
     const returned = request.select ? await query.returning() : (await query, null);
     res.json({ data: returned?.map((row: any) => rowToApi(table, row)) ?? null, error: null });
