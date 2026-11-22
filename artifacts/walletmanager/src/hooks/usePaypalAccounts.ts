@@ -101,7 +101,7 @@ export function useCreatePaypalAccount() {
       queryClient.invalidateQueries({ queryKey: USD_ACCOUNT_BALANCE_HISTORY_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['user-activity-logs'] });
-      toast.success('Wallet account created');
+      toast.success('Wallet created; your access is ready');
     },
     onError: (error: Error) => {
       toast.error(error.message);

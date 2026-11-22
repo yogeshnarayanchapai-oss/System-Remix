@@ -252,7 +252,28 @@ async function assertWritePolicy(
 ): Promise<void> {
   if (user.role === "ADMIN") return;
   const denied = () => { throw new Error("You do not have permission to change this data."); };
-  if (["paypal_accounts", "paypal_emails", "nepali_accounts", "user_account_access", "user_roles", "users",
+  if (tableName === "paypal_accounts") {
+    const editorCreateableFields = new Set([
+      "paypal_name",
+      "note",
+      "tag",
+      "opening_balance_amount",
+      "opening_balance_rate",
+      "opening_balance_total",
+    ]);
+    if (action !== "insert" || !values.length ||
+        values.some((row) => Object.keys(row).some((key) => !editorCreateableFields.has(key)))) denied();
+    return;
+  }
+  if (tableName === "paypal_emails") {
+    if (action !== "insert" || values.some((row) =>
+      typeof row.paypal_account_id !== "string" ||
+      !user.paypalAccountIds.includes(row.paypal_account_id) ||
+      Object.keys(row).some((key) => !["paypal_account_id", "email"].includes(key))
+    )) denied();
+    return;
+  }
+  if (["nepali_accounts", "user_account_access", "user_roles", "users",
     "access_logs", "active_accounts", "otp_sessions", "party_sessions"].includes(tableName)) denied();
   if (tableName === "parties") {
     if (action === "insert") return;
@@ -755,6 +776,21 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
     if (request.action === "insert" || request.action === "upsert") {
       await assertWritePolicy(request.table, request.action, rawValues, user);
       const values = rawValues.map((row) => rowToDatabaseNames(table, row));
+      if (request.table === "paypal_accounts" && user.role !== "ADMIN") {
+        const returned = await db.transaction(async (tx) => {
+          const createdAccounts = await (tx.insert(table).values(values).returning() as any) as any[];
+          if (createdAccounts.length) {
+            await tx.insert(walletUserAccountAccess).values(createdAccounts.map((account: any) => ({
+              userId: user.id,
+              paypalAccountId: account.id,
+            })));
+          }
+          return createdAccounts;
+        });
+        const data = request.select ? returned.map((row: any) => rowToApi(table, row)) : null;
+        res.json({ data: data && request.single ? data[0] ?? null : data, error: null });
+        return;
+      }
       let query: any = db.insert(table).values(values);
       if (request.action === "upsert") {
         const conflictColumns = (request.onConflict || "id").split(",").map((name) => {

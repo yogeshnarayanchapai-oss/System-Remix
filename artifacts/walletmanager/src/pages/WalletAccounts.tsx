@@ -580,6 +580,7 @@ export default function WalletAccounts() {
           {/* Add Email Form */}
           <div className="flex gap-2 mb-4">
             <Input
+              type="email"
               placeholder="Add new email address..."
               value={newEmail}
               onChange={(e) => setNewEmail(e.target.value)}
@@ -638,7 +639,7 @@ export default function WalletAccounts() {
                       </TableCell>
                       <TableCell>
                         <div className="flex gap-1">
-                          {!email.is_primary && (
+                          {isAdmin && !email.is_primary && (
                             <Button
                               variant="ghost"
                               size="icon"
@@ -648,26 +649,30 @@ export default function WalletAccounts() {
                               <Star className="h-4 w-4" />
                             </Button>
                           )}
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleToggleEmailStatus(email)}
-                            title={email.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
-                          >
-                            {email.status === 'ACTIVE' ? (
-                              <X className="h-4 w-4 text-muted-foreground" />
-                            ) : (
-                              <Check className="h-4 w-4 text-success" />
-                            )}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => setDeleteEmailId(email.id)}
-                            title="Delete"
-                          >
-                            <Trash2 className="h-4 w-4 text-destructive" />
-                          </Button>
+                          {isAdmin && (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => handleToggleEmailStatus(email)}
+                                title={email.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                              >
+                                {email.status === 'ACTIVE' ? (
+                                  <X className="h-4 w-4 text-muted-foreground" />
+                                ) : (
+                                  <Check className="h-4 w-4 text-success" />
+                                )}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => setDeleteEmailId(email.id)}
+                                title="Delete"
+                              >
+                                <Trash2 className="h-4 w-4 text-destructive" />
+                              </Button>
+                            </>
+                          )}
                         </div>
                       </TableCell>
                     </TableRow>
