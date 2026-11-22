@@ -262,9 +262,15 @@ function assertWritePolicy(
   for (const row of values) {
     if (tableName === "transactions" && row.paypal_account_id !== undefined && !hasUsd(row.paypal_account_id)) denied();
     if (tableName === "wallet_transfers") {
-      if (action === "insert" && (!hasUsd(row.from_wallet_id) || !hasUsd(row.to_wallet_id))) denied();
-      if (row.from_wallet_id !== undefined && !hasUsd(row.from_wallet_id)) denied();
-      if (row.to_wallet_id !== undefined && !hasUsd(row.to_wallet_id)) denied();
+      if (action === "insert") {
+        const fromId = row.from_wallet_id ?? null;
+        const toId = row.to_wallet_id ?? null;
+        if ((!fromId && !toId) ||
+            (fromId !== null && !hasUsd(fromId)) ||
+            (toId !== null && !hasUsd(toId))) denied();
+      }
+      if (row.from_wallet_id != null && !hasUsd(row.from_wallet_id)) denied();
+      if (row.to_wallet_id != null && !hasUsd(row.to_wallet_id)) denied();
     }
      if (tableName === "party_transactions") {
        if (action === "insert" && !hasNpr(row.nepali_account_id)) denied();

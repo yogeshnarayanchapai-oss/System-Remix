@@ -12,7 +12,6 @@ import { NepaliAccountSelect } from '@/components/nepali-accounts/NepaliAccountS
 import { useActivePaypalAccounts } from '@/hooks/usePaypalAccounts';
 import { useCreateWalletTransfer } from '@/hooks/useWalletTransfers';
 import { useCreateNprTransfer, useNepaliAccounts } from '@/hooks/useNepaliAccounts';
-import { useUserRole } from '@/hooks/useUserRole';
 import { useAuth } from '@/hooks/useAuth';
 import { formatUSD, formatNPR } from '@/lib/format';
 import { useQuery } from '@tanstack/react-query';
@@ -45,7 +44,6 @@ export function TransferModal({ open, onOpenChange }: Props) {
   const createUsdTransfer = useCreateWalletTransfer();
   const createNprTransfer = useCreateNprTransfer();
   const { data: nepaliAccounts } = useNepaliAccounts(true);
-  const { isAdmin } = useUserRole();
   const { user } = useAuth();
 
   // Live wallet balances from authoritative view
@@ -106,10 +104,10 @@ export function TransferModal({ open, onOpenChange }: Props) {
   }, [open]);
 
   const walletOptionsWithNone: SelectOption[] = useMemo(() => {
-    const opts: SelectOption[] = isAdmin ? [{ value: '__none__', label: 'None' }] : [];
+    const opts: SelectOption[] = [{ value: '__none__', label: 'None' }];
     wallets?.forEach(w => opts.push({ value: w.id, label: w.paypal_name, tag: (w as any).tag || undefined }));
     return opts;
-  }, [wallets, isAdmin]);
+  }, [wallets]);
 
   const toWalletOptionsWithNone = useMemo(() => {
     return walletOptionsWithNone.filter(w => w.value === '__none__' || w.value !== fromWalletId);
@@ -122,9 +120,8 @@ export function TransferModal({ open, onOpenChange }: Props) {
   const toReceived = usdAmountNum;
   const actualFromId = fromWalletId === '__none__' ? null : fromWalletId;
   const actualToId = toWalletId === '__none__' ? null : toWalletId;
-  const isUsdValid = (isAdmin
-    ? (actualFromId || actualToId) !== null && !(actualFromId && actualToId && actualFromId === actualToId)
-    : !!actualFromId && !!actualToId && actualFromId !== actualToId)
+  const isUsdValid = !!(actualFromId || actualToId)
+    && !(actualFromId && actualToId && actualFromId === actualToId)
     && usdAmountNum > 0 && feeNum >= 0;
 
   // NPR: convert null to/from for None support
@@ -133,9 +130,8 @@ export function TransferModal({ open, onOpenChange }: Props) {
 
   // NPR validation
   const nprAmountNum = parseFloat(nprAmount) || 0;
-  const isNprValid = (isAdmin
-    ? !!(fromAccountId || toAccountId) && !(fromAccountId && toAccountId && fromAccountId === toAccountId)
-    : !!fromAccountId && !!toAccountId && fromAccountId !== toAccountId)
+  const isNprValid = !!(fromAccountId || toAccountId)
+    && !(fromAccountId && toAccountId && fromAccountId === toAccountId)
     && nprAmountNum > 0;
 
   const handleUsdSubmit = async (e: React.FormEvent) => {
@@ -332,7 +328,7 @@ export function TransferModal({ open, onOpenChange }: Props) {
                   value={fromAccountId}
                   onChange={setFromAccountId}
                   placeholder="Select source account"
-                  allowNone={isAdmin}
+                  allowNone
                 />
               </div>
 
@@ -346,7 +342,7 @@ export function TransferModal({ open, onOpenChange }: Props) {
                   value={toAccountId}
                   onChange={setToAccountId}
                   placeholder="Select destination account"
-                  allowNone={isAdmin}
+                  allowNone
                 />
                 {fromAccountId && toAccountId === fromAccountId && (
                   <p className="text-xs text-destructive mt-1">Source and destination must be different</p>

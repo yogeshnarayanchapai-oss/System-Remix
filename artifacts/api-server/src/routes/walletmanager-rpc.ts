@@ -323,11 +323,11 @@ router.post("/walletmanager/rpc", requireWalletManagerAuth, async (req, res): Pr
         return;
       }
       if (user.role !== "ADMIN" && (
-        !fromId || !toId ||
-        !user.nepaliAccountIds.includes(fromId) ||
-        !user.nepaliAccountIds.includes(toId)
+        (!fromId && !toId) ||
+        (fromId !== null && !user.nepaliAccountIds.includes(fromId)) ||
+        (toId !== null && !user.nepaliAccountIds.includes(toId))
       )) {
-        res.status(403).json({ data: null, error: { message: "Both NPR accounts must be assigned to your user." } });
+        res.status(403).json({ data: null, error: { message: "Each selected NPR account must be assigned to your user." } });
         return;
       }
       const sourceId = randomUUID();
