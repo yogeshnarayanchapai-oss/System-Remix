@@ -26,12 +26,14 @@ import { dayOfWeek, formatNprFull, formatNprShort, type NetworthType } from '@/l
 import { Label } from '@/components/ui/label';
 import { format, startOfMonth, endOfMonth, subMonths } from 'date-fns';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { useUserRole } from '@/hooks/useUserRole';
 import { toast } from 'sonner';
 import {
   EntryFields, blankDraft, draftToEntry, entryToDraft, type EntryDraft,
 } from '@/components/networth/EntryFields';
 
 export default function NetworthDatabase() {
+  const { isAdmin } = useUserRole();
   const { data: entries = [], isLoading } = useNetworthEntries();
   const { data: categories = [] } = useNetworthCategories();
   const saveEntry = useSaveEntry();
@@ -496,7 +498,7 @@ export default function NetworthDatabase() {
                     <TableCell className="max-w-xs truncate">{r.description}</TableCell>
                     <TableCell>{r.source}</TableCell>
                     <TableCell>
-                      <DropdownMenu>
+                      {isAdmin && <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="icon"><MoreHorizontal className="h-4 w-4" /></Button>
                         </DropdownMenuTrigger>
@@ -506,7 +508,7 @@ export default function NetworthDatabase() {
                             Delete
                           </DropdownMenuItem>
                         </DropdownMenuContent>
-                      </DropdownMenu>
+                      </DropdownMenu>}
                     </TableCell>
                   </TableRow>
                 ))

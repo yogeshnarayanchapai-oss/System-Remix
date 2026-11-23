@@ -354,11 +354,7 @@ export function NprTransfersTab() {
                         {transfer.remark || '-'}
                       </TableCell>
                       <TableCell>
-                        {!transfer.is_orphaned && (isAdmin || (
-                          !!transfer.from_account_id && !!transfer.to_account_id &&
-                          accessibleAccountIds.has(transfer.from_account_id) &&
-                          accessibleAccountIds.has(transfer.to_account_id)
-                        )) &&
+                        {!transfer.is_orphaned && isAdmin &&
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="icon" className="h-8 w-8">

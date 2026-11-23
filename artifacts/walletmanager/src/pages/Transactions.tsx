@@ -320,7 +320,7 @@ export default function Transactions() {
                        <TableHead>Date</TableHead><TableHead>Activity</TableHead><TableHead>Party / From</TableHead><TableHead>Wallet / To</TableHead><TableHead>Details</TableHead>
                        <TableHead className="text-right">Amount (USD)</TableHead>
                       <TableHead className="text-right">Balance After (USD)</TableHead>
-                      <TableHead>Remark</TableHead><TableHead className="w-[100px]">Actions</TableHead>
+                       <TableHead>Remark</TableHead><TableHead className="w-[100px]">{isAdmin ? 'Actions' : ''}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -345,7 +345,8 @@ export default function Transactions() {
                           ) : '—'}
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground max-w-[150px] truncate">{txn.remark || '-'}</TableCell>
-                        <TableCell>
+                         <TableCell>
+                           {isAdmin && (
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                               <Button variant="ghost" size="icon">
@@ -363,6 +364,7 @@ export default function Transactions() {
                               </DropdownMenuItem>
                             </DropdownMenuContent>
                           </DropdownMenu>
+                           )}
                         </TableCell>
                        </TableRow>;
                        }
@@ -381,7 +383,7 @@ export default function Transactions() {
                             <div>To: {!transfer.to_wallet_id ? '—' : !isAdmin && !accessibleWalletIds.has(transfer.to_wallet_id) ? MASK : usdBalanceHistoryLoading ? <Skeleton className="ml-auto h-4 w-20" /> : usdBalanceHistoryError ? 'Unavailable' : transferBalanceText(transfer.id, 'to', transfer.to_wallet_id, canViewAmount)}</div>
                          </TableCell>
                          <TableCell className="text-sm text-muted-foreground max-w-[150px] truncate">{transfer.remark || '-'}</TableCell>
-                         <TableCell><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="bg-popover"><DropdownMenuItem onClick={() => { if (!isAdmin) { notifyAdmin(); return; } setDeleteTransferId(transfer.id); }} className="text-destructive focus:text-destructive"><Trash2 className="h-4 w-4 mr-2" />Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu></TableCell>
+                          <TableCell>{isAdmin && <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="bg-popover"><DropdownMenuItem onClick={() => setDeleteTransferId(transfer.id)} className="text-destructive focus:text-destructive"><Trash2 className="h-4 w-4 mr-2" />Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</TableCell>
                        </TableRow>;
                      })}
                   </TableBody>

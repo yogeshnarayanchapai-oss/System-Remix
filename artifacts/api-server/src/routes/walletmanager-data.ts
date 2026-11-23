@@ -252,6 +252,17 @@ async function assertWritePolicy(
 ): Promise<void> {
   if (user.role === "ADMIN") return;
   const denied = () => { throw new Error("You do not have permission to change this data."); };
+  const editorCreateOnlyTables = new Set([
+    "paypal_accounts",
+    "paypal_emails",
+    "transactions",
+    "wallet_transfers",
+    "party_transactions",
+    "nepali_account_ledger",
+    "networth_entries",
+    "parties",
+  ]);
+  if (editorCreateOnlyTables.has(tableName) && action !== "insert") denied();
   if (tableName === "paypal_accounts") {
     const editorCreateableFields = new Set([
       "paypal_name",
@@ -276,8 +287,7 @@ async function assertWritePolicy(
   if (["nepali_accounts", "user_account_access", "user_roles", "users",
     "access_logs", "active_accounts", "otp_sessions", "party_sessions"].includes(tableName)) denied();
   if (tableName === "parties") {
-    if (action === "insert") return;
-    denied();
+    return;
   }
   if (tableName === "networth_entries") return;
 

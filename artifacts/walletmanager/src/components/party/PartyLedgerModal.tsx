@@ -40,6 +40,7 @@ import { useDeleteTransaction, useTransactions as useUsdTransactions } from '@/h
 import { usePartyBalanceSummary } from '@/hooks/useDashboard';
 import { formatNPR, formatDate } from '@/lib/format';
 import { supabase } from '@/integrations/supabase/client';
+import { useUserRole } from '@/hooks/useUserRole';
 
 interface PartyInfo {
   id: string;
@@ -69,6 +70,7 @@ const MASKED_AMOUNT = '••••••';
 type DateFilterType = '7days' | 'custom';
 
 export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
+  const { isAdmin } = useUserRole();
   const [showNewEntry, setShowNewEntry] = useState(false);
   const [entryType, setEntryType] = useState<'INCOMING' | 'OUTGOING'>('INCOMING');
   const [entryAmount, setEntryAmount] = useState('');
@@ -466,7 +468,7 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
               ) : (
                 filteredTransactions?.map((txn) => {
                   const typeInfo = entryTypeLabels[txn.entry_type as PartyEntryType];
-                  const canDelete = true;
+                  const canManageEntry = isAdmin;
                   
                   return (
                     <TableRow key={txn.id}>
@@ -484,7 +486,7 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
                         {txn.remark || '-'}
                       </TableCell>
                       <TableCell>
-                        {canDelete && txn.can_view_amount !== false && (
+                        {canManageEntry && txn.can_view_amount !== false && (
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                               <Button variant="ghost" size="icon">
