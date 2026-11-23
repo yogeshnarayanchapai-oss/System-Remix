@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
-import { and, eq, gte, isNotNull, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, lte, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   db,
@@ -11,6 +11,7 @@ import {
   walletPaypalAccounts,
   walletTransactions,
   walletUserAccountAccess,
+  walletUserActivityLogs,
   walletUserRoles,
   walletTransfers,
 } from "@workspace/db";
@@ -24,12 +25,148 @@ const rpcBody = z.object({
 
 interface WalletManagerUser {
   id: string;
+  email: string;
   role: "ADMIN" | "EDITOR";
   nepaliAccountIds: string[];
 }
 
 function userFrom(res: any): WalletManagerUser {
   return res.locals.walletManagerUser as WalletManagerUser;
+}
+
+const dipeshPrimeRepair = {
+  accountId: "80f40d8e-a57b-481a-9ea8-50ca9d00fb70",
+  accountName: "Dipesh prime",
+  rows: [
+    {
+      id: "71bc3248-966a-4ea2-9b3f-33251552443d",
+      sourceId: "dff6ed5c-47e1-4a17-91ce-4744105610a0",
+      entryDate: "2026-11-22",
+      entryType: "CREDIT",
+      amountNpr: "1975161.140000001",
+      sourceType: "PARTY_RECEIVE",
+      remark: "settle all",
+    },
+    {
+      id: "0358f22c-21ed-46d0-87a7-e38a4885d0f5",
+      sourceId: "01ed548d-1484-4995-920f-f6e990fd5a84",
+      entryDate: "2026-11-22",
+      entryType: "DEBIT",
+      amountNpr: "18061.92",
+      sourceType: "PARTY_PAY",
+      remark: null,
+    },
+  ],
+} as const;
+
+type RepairDb = typeof db;
+
+async function getDipeshPrimeBalance(tx: RepairDb | any, excludedRowIds: string[] = []) {
+  const ledgerJoin = excludedRowIds.length
+    ? and(
+      eq(walletNepaliAccountLedger.nepaliAccountId, dipeshPrimeRepair.accountId),
+      notInArray(walletNepaliAccountLedger.id, excludedRowIds),
+    )
+    : eq(walletNepaliAccountLedger.nepaliAccountId, dipeshPrimeRepair.accountId);
+
+  const [summary] = await tx.select({
+    balance: sql<string>`(
+      ${walletNepaliAccounts.openingBalanceNpr}
+      + COALESCE(SUM(
+        CASE
+          WHEN ${walletNepaliAccountLedger.entryType} IN ('CREDIT', 'TRANSFER_IN')
+            THEN ${walletNepaliAccountLedger.amountNpr}
+          ELSE -${walletNepaliAccountLedger.amountNpr}
+        END
+      ), 0)
+    )::text`,
+  })
+    .from(walletNepaliAccounts)
+    .leftJoin(walletNepaliAccountLedger, ledgerJoin)
+    .where(eq(walletNepaliAccounts.id, dipeshPrimeRepair.accountId))
+    .groupBy(walletNepaliAccounts.id, walletNepaliAccounts.openingBalanceNpr);
+
+  return summary?.balance ?? null;
+}
+
+async function inspectDipeshPrimeOrphans(tx: RepairDb | any) {
+  const expectedIds = dipeshPrimeRepair.rows.map((row) => row.id);
+  const rows = await tx.select({
+    id: walletNepaliAccountLedger.id,
+    accountId: walletNepaliAccountLedger.nepaliAccountId,
+    entryDate: walletNepaliAccountLedger.entryDate,
+    entryType: walletNepaliAccountLedger.entryType,
+    amountNpr: walletNepaliAccountLedger.amountNpr,
+    sourceType: walletNepaliAccountLedger.sourceType,
+    sourceId: walletNepaliAccountLedger.sourceId,
+    remark: walletNepaliAccountLedger.remark,
+    createdAt: walletNepaliAccountLedger.createdAt,
+  })
+    .from(walletNepaliAccountLedger)
+    .where(inArray(walletNepaliAccountLedger.id, expectedIds))
+    .for("update");
+
+  const currentBalance = await getDipeshPrimeBalance(tx);
+  const projectedBalance = await getDipeshPrimeBalance(tx, expectedIds);
+  const matchesExpected = rows.length === dipeshPrimeRepair.rows.length &&
+    dipeshPrimeRepair.rows.every((expected) => {
+      const actual = rows.find((row: { id: string }) => row.id === expected.id);
+      return actual
+        && actual.accountId === dipeshPrimeRepair.accountId
+        && actual.entryDate === expected.entryDate
+        && actual.entryType === expected.entryType
+        && String(actual.amountNpr) === expected.amountNpr
+        && actual.sourceType === expected.sourceType
+        && actual.sourceId === expected.sourceId
+        && (actual.remark ?? null) === expected.remark;
+    });
+
+  const parents = await tx.select({ id: walletPartyTransactions.id })
+    .from(walletPartyTransactions)
+    .where(inArray(walletPartyTransactions.id, dipeshPrimeRepair.rows.map((row) => row.sourceId)));
+
+  let status: "ready" | "already_repaired" | "blocked" = "ready";
+  let reason: string | null = null;
+  if (currentBalance === null) {
+    status = "blocked";
+    reason = "The Dipesh prime account was not found in this database. Nothing was changed.";
+  } else if (rows.length === 0) {
+    status = "already_repaired";
+    reason = "No targeted rows were found in this database. If this is the published app, the repair may already be complete.";
+  } else if (!matchesExpected) {
+    status = "blocked";
+    reason = "The live rows no longer match the verified records. Nothing was changed.";
+  } else if (parents.length > 0) {
+    status = "blocked";
+    reason = "At least one party entry now exists for these ledger rows. Nothing was changed.";
+  }
+
+  return {
+    accountName: dipeshPrimeRepair.accountName,
+    status,
+    reason,
+    currentBalance,
+    projectedBalance,
+    rows: rows.map((row: {
+      id: string;
+      entryDate: string;
+      entryType: string;
+      amountNpr: string;
+      sourceType: string;
+      sourceId: string | null;
+      remark: string | null;
+      createdAt: Date;
+    }) => ({
+      id: row.id,
+      entryDate: row.entryDate,
+      entryType: row.entryType,
+      amountNpr: String(row.amountNpr),
+      sourceType: row.sourceType,
+      sourceId: row.sourceId,
+      remark: row.remark,
+      createdAt: row.createdAt,
+    })),
+  };
 }
 
 async function getEffectivePartyLedgerEntries() {
@@ -101,6 +238,76 @@ router.post("/walletmanager/rpc", requireWalletManagerAuth, async (req, res): Pr
   const user = userFrom(res);
 
   try {
+    if (name === "walletmanager_dipesh_prime_ledger_repair") {
+      if (user.role !== "ADMIN") {
+        res.status(403).json({ data: null, error: { message: "Only admins can repair the NPR ledger." } });
+        return;
+      }
+
+      const action = args._action;
+      if (action !== "preview" && action !== "apply") {
+        res.status(400).json({ data: null, error: { message: "Choose a valid repair action." } });
+        return;
+      }
+
+      if (action === "preview") {
+        const preview = await db.transaction((tx) => inspectDipeshPrimeOrphans(tx));
+        res.json({ data: preview, error: null });
+        return;
+      }
+
+      const result = await db.transaction(async (tx) => {
+        const preview = await inspectDipeshPrimeOrphans(tx);
+        if (preview.status !== "ready") {
+          return { status: preview.status, preview };
+        }
+
+        const deleted = await tx.delete(walletNepaliAccountLedger)
+          .where(inArray(walletNepaliAccountLedger.id, dipeshPrimeRepair.rows.map((row) => row.id)))
+          .returning({ id: walletNepaliAccountLedger.id });
+        if (deleted.length !== dipeshPrimeRepair.rows.length) {
+          throw new Error("Repair did not remove the exact expected rows.");
+        }
+
+        const balanceAfter = await getDipeshPrimeBalance(tx);
+        await tx.insert(walletUserActivityLogs).values({
+          userId: user.id,
+          userEmail: user.email,
+          action: "ORPHAN_NPR_LEDGER_REPAIR",
+          entityType: "nepali_account_ledger",
+          entityId: dipeshPrimeRepair.accountId,
+          changes: {
+            deletedRowIds: deleted.map((row) => row.id),
+            balanceBefore: preview.currentBalance,
+            balanceAfter,
+          },
+          meta: {
+            accountName: dipeshPrimeRepair.accountName,
+            reason: "Remove only the two verified orphan party-ledger mirrors.",
+            sourceIds: dipeshPrimeRepair.rows.map((row) => row.sourceId),
+          },
+        });
+
+        return {
+          status: "repaired" as const,
+          accountName: dipeshPrimeRepair.accountName,
+          deletedCount: deleted.length,
+          balanceBefore: preview.currentBalance,
+          balanceAfter,
+        };
+      }, { isolationLevel: "serializable" });
+
+      if (result.status === "blocked") {
+        res.status(409).json({
+          data: result.preview,
+          error: { message: result.preview.reason ?? "Repair was blocked; no rows were changed." },
+        });
+        return;
+      }
+      res.json({ data: result, error: null });
+      return;
+    }
+
     if (name === "get_user_role") {
       const targetId = args._user_id;
       if (typeof targetId !== "string" || (targetId !== user.id && user.role !== "ADMIN")) {

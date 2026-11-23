@@ -6,3 +6,4 @@
 - [Wallet Manager role scopes](walletmanager-role-scopes.md) — all summary totals include every account; transaction rows and account actions remain access-scoped.
 - [PostgreSQL timestamp comparisons](walletmanager-timestamp-comparisons.md) — compare returned `Date` values with epoch milliseconds; `String(Date)` drops the milliseconds and can falsely reject restored rows.
 - [Wallet Manager ledger mirrors](walletmanager-ledger-mirrors.md) — create, update, and delete party transactions with their NPR balance-ledger mirrors atomically.
+- [Wallet Manager settings actions](walletmanager-settings-actions.md) — keep migration restore and one-off data repair in separate tabs under Settings → Actions.

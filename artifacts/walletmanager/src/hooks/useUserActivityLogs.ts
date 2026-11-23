@@ -60,6 +60,7 @@ export const ACTIVITY_ACTION_CONFIG: Record<string, { label: string; variant: "d
   PARTY_TXN_CREATE: { label: "R/P Entry Created", variant: "default" },
   PARTY_TXN_UPDATE: { label: "R/P Entry Updated", variant: "secondary" },
   PARTY_TXN_DELETE: { label: "R/P Entry Deleted", variant: "destructive" },
+  ORPHAN_NPR_LEDGER_REPAIR: { label: "Orphan NPR Ledger Repaired", variant: "secondary" },
   NPR_TRANSFER_CREATE: { label: "NPR Transfer Created", variant: "default" },
   NPR_TRANSFER_DELETE: { label: "NPR Transfer Deleted", variant: "destructive" },
   USD_TRANSFER_CREATE: { label: "USD Transfer Created", variant: "default" },
@@ -84,6 +85,7 @@ export const ACTIVITY_ACTION_CONFIG: Record<string, { label: string; variant: "d
 export const ENTITY_TYPE_CONFIG: Record<string, { label: string }> = {
   transaction: { label: "Transaction" },
   party_transaction: { label: "Receivable/Payable" },
+  nepali_account_ledger: { label: "NPR Account Ledger" },
   npr_transfer: { label: "NPR Transfer" },
   usd_transfer: { label: "USD Transfer" },
   nepali_account: { label: "NPR Account" },

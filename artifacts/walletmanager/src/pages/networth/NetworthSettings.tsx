@@ -23,11 +23,13 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import UserManagement from '@/pages/UserManagement';
 import AccessLogs from '@/pages/AccessLogs';
 import MigrationRestore from '@/pages/MigrationRestore';
+import NprLedgerRepair from '@/components/settings/NprLedgerRepair';
 import { SettingsModal } from '@/components/settings/SettingsModal';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { useQueryClient } from '@tanstack/react-query';
+import { useUserRole } from '@/hooks/useUserRole';
 
 const settingsTabValues = ['general', 'users', 'active-accounts', 'logs', 'migration-restore'] as const;
 type SettingsTab = typeof settingsTabValues[number];
@@ -42,6 +44,7 @@ export default function NetworthSettings() {
   const saveCategory = useSaveCategory();
   const deleteCategory = useDeleteCategory();
   const saveSettings = useSaveSettings();
+  const { isAdmin } = useUserRole();
 
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
@@ -137,9 +140,9 @@ export default function NetworthSettings() {
             <FileText className="h-4 w-4" />
             Activity Logs
           </TabsTrigger>
-          <TabsTrigger value="migration-restore" className="gap-2" data-testid="tab-migration-restore">
+          <TabsTrigger value="migration-restore" className="gap-2" data-testid="tab-actions">
             <Database className="h-4 w-4" />
-            Migration Restore
+            Actions
           </TabsTrigger>
         </TabsList>
 
@@ -280,8 +283,25 @@ export default function NetworthSettings() {
           <AccessLogs embedded />
         </TabsContent>
 
-        <TabsContent value="migration-restore" data-testid="tab-panel-migration-restore">
-          <MigrationRestore embedded />
+        <TabsContent value="migration-restore" data-testid="tab-panel-actions">
+          <Tabs defaultValue="migration" className="space-y-6">
+            <TabsList>
+              <TabsTrigger value="migration" data-testid="tab-actions-migration">Migration</TabsTrigger>
+              {isAdmin && (
+                <TabsTrigger value="npr-repair" data-testid="tab-actions-npr-repair">
+                  NPR Balance Repair
+                </TabsTrigger>
+              )}
+            </TabsList>
+            <TabsContent value="migration">
+              <MigrationRestore embedded />
+            </TabsContent>
+            {isAdmin && (
+              <TabsContent value="npr-repair">
+                <NprLedgerRepair />
+              </TabsContent>
+            )}
+          </Tabs>
         </TabsContent>
       </Tabs>
 
