@@ -5,3 +5,4 @@
 - [Wallet Manager exchange rates](walletmanager-exchange-rates.md) — use the approved daily open USD/NPR source with attribution; Google Finance has no supported app API.
 - [Wallet Manager role scopes](walletmanager-role-scopes.md) — all summary totals include every account; transaction rows and account actions remain access-scoped.
 - [PostgreSQL timestamp comparisons](walletmanager-timestamp-comparisons.md) — compare returned `Date` values with epoch milliseconds; `String(Date)` drops the milliseconds and can falsely reject restored rows.
+- [Wallet Manager ledger mirrors](walletmanager-ledger-mirrors.md) — create, update, and delete party transactions with their NPR balance-ledger mirrors atomically.

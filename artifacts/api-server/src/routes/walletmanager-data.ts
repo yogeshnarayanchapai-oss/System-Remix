@@ -827,6 +827,24 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
       return;
     }
     await assertWritePolicy(request.table, request.action, [], user);
+    if (request.table === "party_transactions") {
+      const deletedRows = await db.transaction(async (tx) => {
+        const partyRows = await tx.delete(walletPartyTransactions)
+          .where(where)
+          .returning({ id: walletPartyTransactions.id });
+        const sourceIds = partyRows.map((row) => row.id);
+        if (sourceIds.length) {
+          await tx.delete(walletNepaliAccountLedger).where(and(
+            inArray(walletNepaliAccountLedger.sourceId, sourceIds),
+            inArray(walletNepaliAccountLedger.sourceType, ["PARTY_RECEIVE", "PARTY_PAY"]),
+          ));
+        }
+        return partyRows;
+      });
+      const data = request.select ? deletedRows.map((row: any) => rowToApi(table, row)) : null;
+      res.json({ data: data && request.single ? data[0] ?? null : data, error: null });
+      return;
+    }
     let query: any = db.delete(table).where(where);
     const returned = request.select ? await query.returning() : (await query, null);
     res.json({ data: returned?.map((row: any) => rowToApi(table, row)) ?? null, error: null });
