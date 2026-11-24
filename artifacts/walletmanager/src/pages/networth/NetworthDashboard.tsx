@@ -25,6 +25,16 @@ function balanceAtDate(opening: number, events: { date: string; delta: number }[
   return opening + events.reduce((sum, event) => sum + (event.date <= cutoff ? event.delta : 0), 0);
 }
 
+function formatChartAmount(value: number) {
+  if (!Number.isFinite(value)) return '0';
+  const sign = value < 0 ? '-' : '';
+  const abs = Math.abs(value);
+  if (abs >= 10_000_000) return `${sign}${(abs / 10_000_000).toFixed(1)} Cr`;
+  if (abs >= 100_000) return `${sign}${(abs / 100_000).toFixed(1)} L`;
+  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(1)} K`;
+  return `${sign}${abs.toFixed(abs < 100 ? 2 : 0)}`;
+}
+
 function netWorthAtDate(
   cutoff: string,
   entries: NetworthEntry[],
@@ -128,41 +138,53 @@ export default function NetworthDashboard() {
   const yearlyGrowth = totals.networth - lastYear;
   const yearlyGrowthPct = lastYear !== 0 ? (yearlyGrowth / Math.abs(lastYear)) * 100 : 0;
 
+  const [chartMetric, setChartMetric] = useState<'NET_WORTH' | 'PROFIT'>('NET_WORTH');
   const [chartRange, setChartRange] = useState<'MONTH' | 'YEAR'>('MONTH');
   const networthChartData = useMemo(() => {
+    let periodValues: { period: string; value: number; previousValue: number }[];
+
     if (chartRange === 'MONTH') {
-      return Array.from({ length: 12 }, (_, index) => {
+      periodValues = Array.from({ length: 12 }, (_, index) => {
         const monthStart = startOfMonth(subMonths(now, 11 - index));
         const isCurrentMonth = monthStart.getFullYear() === now.getFullYear()
           && monthStart.getMonth() === now.getMonth();
         const cutoff = isCurrentMonth ? todayString : format(endOfMonth(monthStart), 'yyyy-MM-dd');
+        const previousCutoff = format(endOfMonth(subMonths(monthStart, 1)), 'yyyy-MM-dd');
         return {
           period: format(monthStart, 'MMM'),
           value: netWorthAtDate(cutoff, entries, walletHistory, usdRate),
+          previousValue: netWorthAtDate(previousCutoff, entries, walletHistory, usdRate),
+        };
+      });
+    } else {
+      const dates = [
+        ...entries.map((entry) => entry.entry_date),
+        ...(walletHistory?.usdEvents.map((event) => event.date) || []),
+        ...(walletHistory?.nprEvents.map((event) => event.date) || []),
+      ];
+      const firstYear = dates.reduce(
+        (earliest, date) => Math.min(earliest, Number(date.slice(0, 4))),
+        now.getFullYear(),
+      );
+      periodValues = Array.from({ length: now.getFullYear() - firstYear + 1 }, (_, index) => {
+        const year = firstYear + index;
+        const cutoff = year === now.getFullYear()
+          ? todayString
+          : format(endOfYear(new Date(year, 0, 1)), 'yyyy-MM-dd');
+        const previousCutoff = format(endOfYear(new Date(year - 1, 0, 1)), 'yyyy-MM-dd');
+        return {
+          period: String(year),
+          value: netWorthAtDate(cutoff, entries, walletHistory, usdRate),
+          previousValue: netWorthAtDate(previousCutoff, entries, walletHistory, usdRate),
         };
       });
     }
 
-    const dates = [
-      ...entries.map((entry) => entry.entry_date),
-      ...(walletHistory?.usdEvents.map((event) => event.date) || []),
-      ...(walletHistory?.nprEvents.map((event) => event.date) || []),
-    ];
-    const firstYear = dates.reduce(
-      (earliest, date) => Math.min(earliest, Number(date.slice(0, 4))),
-      now.getFullYear(),
-    );
-    return Array.from({ length: now.getFullYear() - firstYear + 1 }, (_, index) => {
-      const year = firstYear + index;
-      const cutoff = year === now.getFullYear()
-        ? todayString
-        : format(endOfYear(new Date(year, 0, 1)), 'yyyy-MM-dd');
-      return {
-        period: String(year),
-        value: netWorthAtDate(cutoff, entries, walletHistory, usdRate),
-      };
-    });
-  }, [chartRange, entries, walletHistory, usdRate, todayString, now]);
+    return periodValues.map(({ period, value, previousValue }) => ({
+      period,
+      value: chartMetric === 'PROFIT' ? value - previousValue : value,
+    }));
+  }, [chartMetric, chartRange, entries, walletHistory, usdRate, todayString, now]);
 
   const monthlyData = useMemo(() => {
     const year = now.getFullYear();
@@ -348,11 +370,17 @@ export default function NetworthDashboard() {
         </div>
 
         <Card className="mb-6">
-          <CardHeader className="flex flex-row items-center justify-between gap-3">
-            <CardTitle>Net Worth Growth</CardTitle>
-            <div className="flex gap-2" role="group" aria-label="Net worth chart period">
-              <Button type="button" size="sm" variant={chartRange === 'MONTH' ? 'default' : 'outline'} onClick={() => setChartRange('MONTH')}>By Month</Button>
-              <Button type="button" size="sm" variant={chartRange === 'YEAR' ? 'default' : 'outline'} onClick={() => setChartRange('YEAR')}>By Year</Button>
+          <CardHeader className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+            <CardTitle>{chartMetric === 'NET_WORTH' ? 'Net Worth Growth' : 'Profit'}</CardTitle>
+            <div className="flex flex-wrap gap-2">
+              <div className="flex gap-2" role="group" aria-label="Chart metric">
+                <Button type="button" size="sm" variant={chartMetric === 'NET_WORTH' ? 'default' : 'outline'} onClick={() => setChartMetric('NET_WORTH')}>Net Worth</Button>
+                <Button type="button" size="sm" variant={chartMetric === 'PROFIT' ? 'default' : 'outline'} onClick={() => setChartMetric('PROFIT')}>Profit</Button>
+              </div>
+              <div className="flex gap-2" role="group" aria-label="Chart period">
+                <Button type="button" size="sm" variant={chartRange === 'MONTH' ? 'default' : 'outline'} onClick={() => setChartRange('MONTH')}>By Month</Button>
+                <Button type="button" size="sm" variant={chartRange === 'YEAR' ? 'default' : 'outline'} onClick={() => setChartRange('YEAR')}>By Year</Button>
+              </div>
             </div>
           </CardHeader>
           <CardContent>
@@ -360,14 +388,23 @@ export default function NetworthDashboard() {
               <LineChart data={networthChartData}>
                 <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
                 <XAxis dataKey="period" />
-                <YAxis tickFormatter={formatNprShort} width={80} />
-                <Tooltip formatter={(value: number) => formatNprFull(value)} />
-                <Line type="monotone" dataKey="value" name="Net Worth" stroke="hsl(var(--primary))" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                <YAxis tickFormatter={formatChartAmount} width={80} />
+                <Tooltip formatter={(value: number) => formatChartAmount(value)} />
+                <Line
+                  type="monotone"
+                  dataKey="value"
+                  name={chartMetric === 'NET_WORTH' ? 'Net Worth' : 'Profit'}
+                  stroke="hsl(var(--primary))"
+                  strokeWidth={2}
+                  dot={{ r: 3 }}
+                  activeDot={{ r: 5 }}
+                />
               </LineChart>
             </ResponsiveContainer>
             <p className="mt-2 text-xs text-muted-foreground">
-              {chartRange === 'MONTH' ? 'Monthly closing values for the last 12 months.' : 'Year-end values; current year is through today.'}
-              {' '}USD wallets use the current configured NPR exchange rate.
+              {chartMetric === 'NET_WORTH'
+                ? chartRange === 'MONTH' ? 'Monthly closing net worth for the last 12 months.' : 'Year-end net worth; current year is through today.'
+                : chartRange === 'MONTH' ? 'Monthly profit or loss compared with the previous month.' : 'Yearly profit or loss compared with the previous year.'}
             </p>
           </CardContent>
         </Card>
