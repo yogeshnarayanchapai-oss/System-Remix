@@ -183,6 +183,7 @@ export default function NetworthDashboard() {
     return periodValues.map(({ period, value, previousValue }) => ({
       period,
       value: chartMetric === 'PROFIT' ? value - previousValue : value,
+      periodChange: value - previousValue,
     }));
   }, [chartMetric, chartRange, entries, walletHistory, usdRate, todayString, now]);
   const chartLineSegments = useMemo(() => networthChartData.slice(1).map((point, index) => {
@@ -192,6 +193,7 @@ export default function NetworthDashboard() {
     return {
       key: `period-segment-${index}`,
       color: periodChange < 0 ? '#dc2626' : 'hsl(var(--primary))',
+      markerColor: periodChange < 0 ? '#dc2626' : periodChange > 0 ? '#16a34a' : 'hsl(var(--primary))',
     };
   }), [chartMetric, networthChartData]);
   const chartLineData = useMemo(() => {
@@ -421,11 +423,14 @@ export default function NetworthDashboard() {
                   content={({ active, payload }) => {
                     const point = payload?.find((item) => item.value !== null && item.value !== undefined)?.payload;
                     if (!active || !point?.period) return null;
-                    const isLoss = chartMetric === 'PROFIT' && point.value < 0;
+                    const isLoss = point.periodChange < 0;
+                    const isProfit = point.periodChange > 0;
                     return (
                       <div className={`rounded-md border px-3 py-2 shadow-md ${isLoss
                         ? 'border-red-500 bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300'
-                        : 'border-border bg-popover text-popover-foreground'}`}>
+                        : isProfit
+                          ? 'border-green-500 bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300'
+                          : 'border-border bg-popover text-popover-foreground'}`}>
                         <p className="text-xs text-muted-foreground">{point.period}</p>
                         <p className="text-sm font-semibold">
                           {chartMetric === 'PROFIT' ? (isLoss ? 'Loss' : 'Profit') : 'Net Worth'}: {formatChartAmount(point.value)}
@@ -441,9 +446,17 @@ export default function NetworthDashboard() {
                     name={chartMetric === 'NET_WORTH' ? 'Net Worth' : 'Profit'}
                     stroke="hsl(var(--primary))"
                     strokeWidth={2}
-                    dot={{ r: 3 }}
+                    dot={({ cx, cy, payload }) => (
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={4}
+                        fill={payload.periodChange < 0 ? '#dc2626' : '#16a34a'}
+                        stroke={payload.periodChange < 0 ? '#dc2626' : '#16a34a'}
+                      />
+                    )}
                   />
-                ) : chartLineSegments.map((segment) => (
+                ) : [...chartLineSegments].reverse().map((segment) => (
                   <Line
                     key={segment.key}
                     type="linear"
@@ -451,8 +464,8 @@ export default function NetworthDashboard() {
                     name={chartMetric === 'NET_WORTH' ? 'Net Worth' : 'Profit'}
                     stroke={segment.color}
                     strokeWidth={2}
-                    dot={false}
-                    activeDot={{ r: 5, fill: segment.color, stroke: segment.color }}
+                    dot={{ r: 4, fill: segment.markerColor, stroke: segment.markerColor }}
+                    activeDot={{ r: 6, fill: segment.markerColor, stroke: segment.markerColor }}
                     connectNulls={false}
                   />
                 ))}
