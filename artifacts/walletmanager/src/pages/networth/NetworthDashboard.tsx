@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/select';
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid,
-  BarChart, Bar, Legend,
+  BarChart, Bar, Legend, ReferenceLine,
 } from 'recharts';
 import { TrendingUp, TrendingDown, Wallet, Target, Banknote } from 'lucide-react';
 import {
@@ -185,6 +185,29 @@ export default function NetworthDashboard() {
       value: chartMetric === 'PROFIT' ? value - previousValue : value,
     }));
   }, [chartMetric, chartRange, entries, walletHistory, usdRate, todayString, now]);
+  const chartLineSegments = useMemo(() => networthChartData.slice(1).map((point, index) => {
+    const periodChange = chartMetric === 'NET_WORTH'
+      ? point.value - networthChartData[index].value
+      : point.value;
+    return {
+      key: `period-segment-${index}`,
+      color: periodChange < 0 ? '#dc2626' : 'hsl(var(--primary))',
+    };
+  }), [chartMetric, networthChartData]);
+  const chartLineData = useMemo(() => {
+    const rows = networthChartData.map((point) => ({ ...point }) as {
+      period: string;
+      value: number;
+      [key: string]: string | number | null;
+    });
+
+    chartLineSegments.forEach((segment, index) => {
+      rows.forEach((row) => { row[segment.key] = null; });
+      rows[index][segment.key] = networthChartData[index].value;
+      rows[index + 1][segment.key] = networthChartData[index + 1].value;
+    });
+    return rows;
+  }, [chartLineSegments, networthChartData]);
 
   const monthlyData = useMemo(() => {
     const year = now.getFullYear();
@@ -370,35 +393,69 @@ export default function NetworthDashboard() {
         </div>
 
         <Card className="mb-6">
-          <CardHeader className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+          <CardHeader className="space-y-3">
             <CardTitle>{chartMetric === 'NET_WORTH' ? 'Net Worth Growth' : 'Profit'}</CardTitle>
-            <div className="flex flex-wrap gap-2">
-              <div className="flex gap-2" role="group" aria-label="Chart metric">
-                <Button type="button" size="sm" variant={chartMetric === 'NET_WORTH' ? 'default' : 'outline'} onClick={() => setChartMetric('NET_WORTH')}>Net Worth</Button>
-                <Button type="button" size="sm" variant={chartMetric === 'PROFIT' ? 'default' : 'outline'} onClick={() => setChartMetric('PROFIT')}>Profit</Button>
+            <div className="flex w-full items-center justify-between gap-2">
+              <div className="flex gap-1.5" role="group" aria-label="Chart metric">
+                <Button type="button" size="sm" className="h-8 px-2 text-xs sm:px-3" variant={chartMetric === 'NET_WORTH' ? 'default' : 'outline'} onClick={() => setChartMetric('NET_WORTH')}>Net Worth</Button>
+                <Button type="button" size="sm" className="h-8 px-2 text-xs sm:px-3" variant={chartMetric === 'PROFIT' ? 'default' : 'outline'} onClick={() => setChartMetric('PROFIT')}>Profit</Button>
               </div>
-              <div className="flex gap-2" role="group" aria-label="Chart period">
-                <Button type="button" size="sm" variant={chartRange === 'MONTH' ? 'default' : 'outline'} onClick={() => setChartRange('MONTH')}>By Month</Button>
-                <Button type="button" size="sm" variant={chartRange === 'YEAR' ? 'default' : 'outline'} onClick={() => setChartRange('YEAR')}>By Year</Button>
+              <div className="flex gap-1.5" role="group" aria-label="Chart period">
+                <Button type="button" size="sm" className="h-8 px-2 text-xs sm:px-3" variant={chartRange === 'MONTH' ? 'default' : 'outline'} onClick={() => setChartRange('MONTH')}>By Month</Button>
+                <Button type="button" size="sm" className="h-8 px-2 text-xs sm:px-3" variant={chartRange === 'YEAR' ? 'default' : 'outline'} onClick={() => setChartRange('YEAR')}>By Year</Button>
               </div>
             </div>
           </CardHeader>
           <CardContent>
             <ResponsiveContainer width="100%" height={300}>
-              <LineChart data={networthChartData}>
+              <LineChart data={chartLineData}>
                 <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                <XAxis dataKey="period" />
-                <YAxis tickFormatter={formatChartAmount} width={80} />
-                <Tooltip formatter={(value: number) => formatChartAmount(value)} />
-                <Line
-                  type="monotone"
-                  dataKey="value"
-                  name={chartMetric === 'NET_WORTH' ? 'Net Worth' : 'Profit'}
-                  stroke="hsl(var(--primary))"
-                  strokeWidth={2}
-                  dot={{ r: 3 }}
-                  activeDot={{ r: 5 }}
+                <XAxis
+                  dataKey="period"
+                  interval={0}
+                  tick={{ fontSize: 11 }}
                 />
+                <YAxis tickFormatter={formatChartAmount} width={80} />
+                {chartMetric === 'PROFIT' && <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="3 3" />}
+                <Tooltip
+                  content={({ active, payload }) => {
+                    const point = payload?.find((item) => item.value !== null && item.value !== undefined)?.payload;
+                    if (!active || !point?.period) return null;
+                    const isLoss = chartMetric === 'PROFIT' && point.value < 0;
+                    return (
+                      <div className={`rounded-md border px-3 py-2 shadow-md ${isLoss
+                        ? 'border-red-500 bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300'
+                        : 'border-border bg-popover text-popover-foreground'}`}>
+                        <p className="text-xs text-muted-foreground">{point.period}</p>
+                        <p className="text-sm font-semibold">
+                          {chartMetric === 'PROFIT' ? (isLoss ? 'Loss' : 'Profit') : 'Net Worth'}: {formatChartAmount(point.value)}
+                        </p>
+                      </div>
+                    );
+                  }}
+                />
+                {chartLineSegments.length === 0 ? (
+                  <Line
+                    type="monotone"
+                    dataKey="value"
+                    name={chartMetric === 'NET_WORTH' ? 'Net Worth' : 'Profit'}
+                    stroke="hsl(var(--primary))"
+                    strokeWidth={2}
+                    dot={{ r: 3 }}
+                  />
+                ) : chartLineSegments.map((segment) => (
+                  <Line
+                    key={segment.key}
+                    type="linear"
+                    dataKey={segment.key}
+                    name={chartMetric === 'NET_WORTH' ? 'Net Worth' : 'Profit'}
+                    stroke={segment.color}
+                    strokeWidth={2}
+                    dot={false}
+                    activeDot={{ r: 5, fill: segment.color, stroke: segment.color }}
+                    connectNulls={false}
+                  />
+                ))}
               </LineChart>
             </ResponsiveContainer>
             <p className="mt-2 text-xs text-muted-foreground">
