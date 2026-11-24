@@ -192,7 +192,7 @@ export default function NetworthDashboard() {
       : point.value;
     return {
       key: `period-segment-${index}`,
-      color: periodChange < 0 ? '#dc2626' : 'hsl(var(--primary))',
+      color: periodChange < 0 ? '#dc2626' : '#16a34a',
       markerColor: periodChange < 0 ? '#dc2626' : periodChange > 0 ? '#16a34a' : 'hsl(var(--primary))',
     };
   }), [chartMetric, networthChartData]);
@@ -426,13 +426,13 @@ export default function NetworthDashboard() {
                     const isLoss = point.periodChange < 0;
                     const isProfit = point.periodChange > 0;
                     return (
-                      <div className={`rounded-md border px-3 py-2 shadow-md ${isLoss
+                      <div className={`rounded border px-2 py-1.5 shadow-sm ${isLoss
                         ? 'border-red-500 bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300'
                         : isProfit
                           ? 'border-green-500 bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300'
                           : 'border-border bg-popover text-popover-foreground'}`}>
-                        <p className="text-xs text-muted-foreground">{point.period}</p>
-                        <p className="text-sm font-semibold">
+                        <p className="text-[10px] text-muted-foreground">{point.period}</p>
+                        <p className="text-xs font-semibold">
                           {chartMetric === 'PROFIT' ? (isLoss ? 'Loss' : 'Profit') : 'Net Worth'}: {formatChartAmount(point.value)}
                         </p>
                       </div>
@@ -450,7 +450,7 @@ export default function NetworthDashboard() {
                       <circle
                         cx={cx}
                         cy={cy}
-                        r={4}
+                        r={3}
                         fill={payload.periodChange < 0 ? '#dc2626' : '#16a34a'}
                         stroke={payload.periodChange < 0 ? '#dc2626' : '#16a34a'}
                       />
@@ -464,8 +464,8 @@ export default function NetworthDashboard() {
                     name={chartMetric === 'NET_WORTH' ? 'Net Worth' : 'Profit'}
                     stroke={segment.color}
                     strokeWidth={2}
-                    dot={{ r: 4, fill: segment.markerColor, stroke: segment.markerColor }}
-                    activeDot={{ r: 6, fill: segment.markerColor, stroke: segment.markerColor }}
+                    dot={{ r: 3, fill: segment.markerColor, stroke: segment.markerColor }}
+                    activeDot={{ r: 5, fill: segment.markerColor, stroke: segment.markerColor }}
                     connectNulls={false}
                   />
                 ))}
