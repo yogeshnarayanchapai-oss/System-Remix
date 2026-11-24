@@ -28,7 +28,7 @@ export function NepaliAccountsTab({ hideSmallBalances }: NepaliAccountsTabProps)
   const { data: accounts, isLoading } = useNepaliAccountsWithBalances();
   const { isEditor } = useUserRole();
   const { isVisible: showSensitive } = useSensitiveDataVisibility();
-  const canViewNprBalances = isEditor || showSensitive;
+  const canRevealNprBalances = isEditor || showSensitive;
   const updateAccount = useUpdateNepaliAccount();
   const deleteAccount = useDeleteNepaliAccount();
 
@@ -130,7 +130,7 @@ export function NepaliAccountsTab({ hideSmallBalances }: NepaliAccountsTabProps)
             <TableHeader>
               <TableRow>
                 <TableHead>Account Name</TableHead>
-                {canViewNprBalances && <TableHead className="text-right">Available Balance</TableHead>}
+                <TableHead className="text-right">Available Balance</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead className="w-[80px]">Actions</TableHead>
               </TableRow>
@@ -139,11 +139,11 @@ export function NepaliAccountsTab({ hideSmallBalances }: NepaliAccountsTabProps)
               {filteredAccounts.map((account) => (
                 <TableRow key={account.id}>
                   <TableCell className="font-medium">{account.name}</TableCell>
-                  {canViewNprBalances && (
-                    <TableCell className="text-right font-semibold">
-                      {formatNPR(getAvailableBalance(account))}
-                    </TableCell>
-                  )}
+                  <TableCell className="text-right font-semibold">
+                    {canRevealNprBalances
+                      ? formatNPR(getAvailableBalance(account))
+                      : <span className="text-muted-foreground" aria-label="Balance hidden">••••••</span>}
+                  </TableCell>
                   <TableCell>
                     <StatusBadge 
                       variant={account.status === 'ACTIVE' ? 'active' : 'inactive'}
