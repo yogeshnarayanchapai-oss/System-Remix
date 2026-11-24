@@ -21,6 +21,7 @@ export interface SelectOption {
   label: string;
   sublabel?: string;
   tag?: string;
+  balance?: string;
 }
 
 interface SearchableSelectProps {
@@ -83,12 +84,17 @@ export function SearchableSelect({
           )}
           disabled={disabled}
         >
-          <span className="truncate">
+          <span className={selectedOption?.balance ? 'flex min-w-0 flex-1 items-center gap-1.5' : 'truncate'}>
             {selectedOption ? (
               <>
-                {selectedOption.label}
-                {selectedOption.tag && (
-                  <span className="ml-1.5 text-[10px] font-medium text-pink-600 dark:text-pink-400">{selectedOption.tag}</span>
+                <span className="min-w-0 truncate">
+                  {selectedOption.label}
+                  {selectedOption.tag && (
+                    <span className="ml-1.5 text-[10px] font-medium text-pink-600 dark:text-pink-400">{selectedOption.tag}</span>
+                  )}
+                </span>
+                {selectedOption.balance && (
+                  <span className="shrink-0 text-xs font-semibold text-foreground">{selectedOption.balance}</span>
                 )}
               </>
             ) : placeholder}
@@ -127,19 +133,38 @@ export function SearchableSelect({
                       value === option.value ? 'opacity-100' : 'opacity-0'
                     )}
                   />
-                  <div className="flex flex-col">
-                    <span>
-                      {option.label}
-                      {option.tag && (
-                        <span className="ml-1.5 text-[10px] font-medium text-pink-600 dark:text-pink-400">{option.tag}</span>
-                      )}
-                    </span>
-                    {option.sublabel && (
-                      <span className="text-xs text-muted-foreground">
-                        {option.sublabel}
+                  {option.balance ? (
+                    <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                      <div className="flex min-w-0 flex-col">
+                        <span className="truncate">
+                          {option.label}
+                          {option.tag && (
+                            <span className="ml-1.5 text-[10px] font-medium text-pink-600 dark:text-pink-400">{option.tag}</span>
+                          )}
+                        </span>
+                        {option.sublabel && (
+                          <span className="text-xs text-muted-foreground">
+                            {option.sublabel}
+                          </span>
+                        )}
+                      </div>
+                      <span className="shrink-0 text-xs font-semibold text-foreground">{option.balance}</span>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col">
+                      <span>
+                        {option.label}
+                        {option.tag && (
+                          <span className="ml-1.5 text-[10px] font-medium text-pink-600 dark:text-pink-400">{option.tag}</span>
+                        )}
                       </span>
-                    )}
-                  </div>
+                      {option.sublabel && (
+                        <span className="text-xs text-muted-foreground">
+                          {option.sublabel}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </CommandItem>
               ))}
             </CommandGroup>

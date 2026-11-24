@@ -105,9 +105,17 @@ export function TransferModal({ open, onOpenChange }: Props) {
 
   const walletOptionsWithNone: SelectOption[] = useMemo(() => {
     const opts: SelectOption[] = [{ value: '__none__', label: 'None' }];
-    wallets?.forEach(w => opts.push({ value: w.id, label: w.paypal_name, tag: (w as any).tag || undefined }));
+    wallets?.forEach(w => {
+      const balance = walletBalanceMap.get(w.id);
+      opts.push({
+        value: w.id,
+        label: w.paypal_name,
+        tag: (w as any).tag || undefined,
+        balance: balance === undefined ? undefined : formatUSD(balance),
+      });
+    });
     return opts;
-  }, [wallets]);
+  }, [wallets, walletBalanceMap]);
 
   const toWalletOptionsWithNone = useMemo(() => {
     return walletOptionsWithNone.filter(w => w.value === '__none__' || w.value !== fromWalletId);
@@ -329,6 +337,14 @@ export function TransferModal({ open, onOpenChange }: Props) {
                   onChange={setFromAccountId}
                   placeholder="Select source account"
                   allowNone
+                  renderAccountLabel={(account) => (
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate">{account.name}</span>
+                      {nprBalanceMap.has(account.id) && (
+                        <span className="shrink-0 text-xs font-semibold">{formatNPR(nprBalanceMap.get(account.id)!)}</span>
+                      )}
+                    </span>
+                  )}
                 />
               </div>
 
@@ -343,6 +359,14 @@ export function TransferModal({ open, onOpenChange }: Props) {
                   onChange={setToAccountId}
                   placeholder="Select destination account"
                   allowNone
+                  renderAccountLabel={(account) => (
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate">{account.name}</span>
+                      {nprBalanceMap.has(account.id) && (
+                        <span className="shrink-0 text-xs font-semibold">{formatNPR(nprBalanceMap.get(account.id)!)}</span>
+                      )}
+                    </span>
+                  )}
                 />
                 {fromAccountId && toAccountId === fromAccountId && (
                   <p className="text-xs text-destructive mt-1">Source and destination must be different</p>

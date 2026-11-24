@@ -46,10 +46,15 @@ function netWorthAtDate(
 }
 
 export default function NetworthDashboard() {
-  const { data: entries = [] } = useNetworthEntries();
-  const { data: settings } = useNetworthSettings();
+  const entriesQuery = useNetworthEntries();
+  const settingsQuery = useNetworthSettings();
+  const walletHistoryQuery = useNetworthWalletHistory();
+  const { data: entries = [], isFetching: entriesFetching, error: entriesError } = entriesQuery;
+  const { data: settings, isFetching: settingsFetching, error: settingsError } = settingsQuery;
   const { data: categories = [] } = useNetworthCategories();
-  const { data: walletHistory } = useNetworthWalletHistory();
+  const { data: walletHistory, isFetching: walletHistoryFetching, error: walletHistoryError } = walletHistoryQuery;
+  const isNetWorthDataFetching = entriesFetching || settingsFetching || walletHistoryFetching;
+  const netWorthDataError = entriesError || settingsError || walletHistoryError;
   const usdRate = Number(settings?.usd_npr_rate) || 0;
   const now = new Date();
   const todayString = format(now, 'yyyy-MM-dd');
@@ -263,7 +268,34 @@ export default function NetworthDashboard() {
         .
       </p>
 
-      <div ref={printRef}>
+        {isNetWorthDataFetching ? (
+          <Card>
+            <CardContent className="flex min-h-48 flex-col items-center justify-center gap-3 text-center">
+              <div className="h-7 w-7 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+              <p className="text-sm text-muted-foreground">Loading complete net worth data…</p>
+            </CardContent>
+          </Card>
+        ) : netWorthDataError ? (
+          <Card>
+            <CardContent className="flex min-h-48 flex-col items-center justify-center gap-3 text-center">
+              <p className="text-sm text-destructive">Complete net worth data could not be loaded, so partial totals are hidden.</p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  void Promise.all([
+                    entriesQuery.refetch(),
+                    settingsQuery.refetch(),
+                    walletHistoryQuery.refetch(),
+                  ]);
+                }}
+              >
+                Retry loading
+              </Button>
+            </CardContent>
+          </Card>
+        ) : (
+        <div ref={printRef}>
         {(() => {
           return (
             <Card className="mb-4 border-2 border-primary/40 bg-gradient-to-br from-primary/5 to-primary/10">
@@ -276,7 +308,8 @@ export default function NetworthDashboard() {
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">Current Net Worth</p>
                     <p className="text-4xl font-bold text-primary">{formatNprShort(totals.networth)}</p>
                     <p className="text-xs text-muted-foreground">{formatNprFull(totals.networth)}</p>
-                  </div>
+        </div>
+        )}
                 </div>
                 <div className="grid grid-cols-3 gap-3 text-right text-xs sm:gap-6">
                   <div>

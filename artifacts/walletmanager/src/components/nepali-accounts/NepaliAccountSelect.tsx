@@ -1,10 +1,11 @@
 import { useState, useMemo } from 'react';
+import type { ReactNode } from 'react';
 import { Check, ChevronsUpDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { useNepaliAccounts } from '@/hooks/useNepaliAccounts';
+import { NepaliAccount, useNepaliAccounts } from '@/hooks/useNepaliAccounts';
 
 interface NepaliAccountSelectProps {
   value: string | null;
@@ -12,6 +13,7 @@ interface NepaliAccountSelectProps {
   placeholder?: string;
   disabled?: boolean;
   allowNone?: boolean;
+  renderAccountLabel?: (account: NepaliAccount) => ReactNode;
 }
 
 export function NepaliAccountSelect({ 
@@ -20,6 +22,7 @@ export function NepaliAccountSelect({
   placeholder = "Select Nepali Account",
   disabled = false,
   allowNone = true,
+  renderAccountLabel,
 }: NepaliAccountSelectProps) {
   const [open, setOpen] = useState(false);
   const { data: accounts, isLoading } = useNepaliAccounts(true); // Only active accounts
@@ -48,7 +51,9 @@ export function NepaliAccountSelect({
           className="w-full justify-between"
           disabled={disabled || isLoading}
         >
-          {selectedAccount ? selectedAccount.name : allowNone ? "None" : placeholder}
+          {selectedAccount
+            ? renderAccountLabel?.(selectedAccount) ?? selectedAccount.name
+            : allowNone ? "None" : placeholder}
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
@@ -76,7 +81,7 @@ export function NepaliAccountSelect({
                       value === account.id ? "opacity-100" : "opacity-0"
                     )}
                   />
-                  {account.name}
+                  {renderAccountLabel?.(account) ?? account.name}
                 </CommandItem>
               ))}
             </CommandGroup>
