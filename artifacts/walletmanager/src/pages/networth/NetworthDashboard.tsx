@@ -308,8 +308,7 @@ export default function NetworthDashboard() {
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">Current Net Worth</p>
                     <p className="text-4xl font-bold text-primary">{formatNprShort(totals.networth)}</p>
                     <p className="text-xs text-muted-foreground">{formatNprFull(totals.networth)}</p>
-        </div>
-        )}
+                  </div>
                 </div>
                 <div className="grid grid-cols-3 gap-3 text-right text-xs sm:gap-6">
                   <div>
@@ -487,6 +486,7 @@ export default function NetworthDashboard() {
           </CardContent>
         </Card>
       </div>
+        )}
     </AppLayout>
   );
 }
