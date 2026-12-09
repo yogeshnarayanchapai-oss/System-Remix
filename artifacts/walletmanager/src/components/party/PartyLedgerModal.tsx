@@ -39,7 +39,6 @@ import {
 import { useDeleteTransaction, useTransactions as useUsdTransactions } from '@/hooks/useTransactions';
 import { usePartyBalanceSummary } from '@/hooks/useDashboard';
 import { formatNPR, formatDate } from '@/lib/format';
-import { supabase } from '@/integrations/supabase/client';
 import { useUserRole } from '@/hooks/useUserRole';
 
 interface PartyInfo {
@@ -70,7 +69,7 @@ const MASKED_AMOUNT = '••••••';
 type DateFilterType = '7days' | 'custom';
 
 export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
-  const { isAdmin } = useUserRole();
+  const { isAdmin, isEditor } = useUserRole();
   const [showNewEntry, setShowNewEntry] = useState(false);
   const [entryType, setEntryType] = useState<'INCOMING' | 'OUTGOING'>('INCOMING');
   const [entryAmount, setEntryAmount] = useState('');
@@ -275,32 +274,6 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
       },
     });
 
-    // Update linked nepali_account_ledger if exists
-    if (editTarget.nepali_account_id || editNepaliAccountId) {
-      // Delete old ledger entry linked to this party txn
-      await supabase
-        .from('nepali_account_ledger')
-        .delete()
-        .eq('source_id', editTarget.id);
-
-      // Create new ledger entry if account selected
-      if (editNepaliAccountId) {
-        const ledgerEntryType = editType === 'INCOMING' ? 'CREDIT' : 'DEBIT';
-        const sourceType = editType === 'INCOMING' ? 'PARTY_RECEIVE' : 'PARTY_PAY';
-        await supabase
-          .from('nepali_account_ledger')
-          .insert({
-            nepali_account_id: editNepaliAccountId,
-            entry_date: editDate,
-            entry_type: ledgerEntryType,
-            amount_npr: amountNpr,
-            source_type: sourceType,
-            source_id: editTarget.id,
-            remark: editRemark || null,
-          });
-      }
-    }
-
     setEditTarget(null);
   };
 
@@ -468,7 +441,11 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
               ) : (
                 filteredTransactions?.map((txn) => {
                   const typeInfo = entryTypeLabels[txn.entry_type as PartyEntryType];
-                  const canManageEntry = isAdmin;
+                  const canManageEntry = isAdmin || (
+                    isEditor &&
+                    !txn.source_transaction_id &&
+                    txn.can_view_amount !== false
+                  );
                   
                   return (
                     <TableRow key={txn.id}>
@@ -500,10 +477,12 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
                                   Edit
                                 </DropdownMenuItem>
                               )}
-                              <DropdownMenuItem onClick={() => setDeleteTarget(txn)} className="text-destructive focus:text-destructive">
-                                <Trash2 className="h-4 w-4 mr-2" />
-                                Delete
-                              </DropdownMenuItem>
+                              {isAdmin && (
+                                <DropdownMenuItem onClick={() => setDeleteTarget(txn)} className="text-destructive focus:text-destructive">
+                                  <Trash2 className="h-4 w-4 mr-2" />
+                                  Delete
+                                </DropdownMenuItem>
+                              )}
                             </DropdownMenuContent>
                           </DropdownMenu>
                         )}

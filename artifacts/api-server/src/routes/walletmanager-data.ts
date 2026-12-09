@@ -224,10 +224,13 @@ function writePolicy(tableName: string, action: string, user: WalletManagerUser)
       isNull(walletPartyTransactions.nepaliAccountId),
       isNull(walletPartyTransactions.sourceTransactionId),
     );
-    return or(
+    const scopedEntries = or(
       partyTransactionScope(user),
       unassignedManualEntry,
     );
+    return action === "update"
+      ? and(isNull(walletPartyTransactions.sourceTransactionId), scopedEntries)
+      : scopedEntries;
   }
   if (tableName === "wallet_transfers") {
     return and(
@@ -262,7 +265,29 @@ async function assertWritePolicy(
     "networth_entries",
     "parties",
   ]);
-  if (editorCreateOnlyTables.has(tableName) && action !== "insert") denied();
+  const editorMayEditPartyEntry = tableName === "party_transactions" && action === "update";
+  if (editorCreateOnlyTables.has(tableName) && action !== "insert" && !editorMayEditPartyEntry) denied();
+  if (editorMayEditPartyEntry) {
+    const editableFields = new Set([
+      "entry_date",
+      "entry_type",
+      "amount_npr",
+      "remark",
+      "nepali_account_id",
+    ]);
+    if (!values.length || values.some((row) =>
+      !Object.keys(row).length || Object.keys(row).some((key) => !editableFields.has(key))
+    )) denied();
+    if (values.some((row) =>
+      (row.amount_npr !== undefined &&
+        (!Number.isFinite(Number(row.amount_npr)) || Number(row.amount_npr) <= 0)) ||
+      (row.entry_type !== undefined && !["INCOMING", "OUTGOING"].includes(String(row.entry_type))) ||
+      (row.entry_date !== undefined &&
+        (typeof row.entry_date !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(row.entry_date) ||
+          Number.isNaN(Date.parse(row.entry_date))))
+    )) denied();
+  }
   if (tableName === "paypal_accounts") {
     const editorCreateableFields = new Set([
       "paypal_name",
@@ -824,8 +849,43 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
         res.status(400).json({ data: null, error: { message: "Updates require a filter." } });
         return;
       }
+      if (user.role !== "ADMIN" && request.table === "party_transactions" &&
+          !request.filters.some((filter) =>
+            filter.column === "id" && filter.op === "eq" && typeof filter.value === "string"
+          )) {
+        throw new Error("You do not have permission to change this data.");
+      }
       await assertWritePolicy(request.table, request.action, rawValues, user);
       const values = rowToDatabaseNames(table, (rawValues[0] ?? {}) as Record<string, unknown>);
+      if (request.table === "party_transactions") {
+        const returned = await db.transaction(async (tx) => {
+          const updatedRows = await tx.update(walletPartyTransactions)
+            .set(values)
+            .where(where)
+            .returning();
+          for (const row of updatedRows) {
+            await tx.delete(walletNepaliAccountLedger).where(and(
+              eq(walletNepaliAccountLedger.sourceId, row.id),
+              inArray(walletNepaliAccountLedger.sourceType, ["PARTY_RECEIVE", "PARTY_PAY"]),
+            ));
+            if (row.nepaliAccountId) {
+              await tx.insert(walletNepaliAccountLedger).values({
+                nepaliAccountId: row.nepaliAccountId,
+                entryDate: row.entryDate,
+                entryType: row.entryType === "INCOMING" ? "CREDIT" : "DEBIT",
+                amountNpr: row.amountNpr,
+                sourceType: row.entryType === "INCOMING" ? "PARTY_RECEIVE" : "PARTY_PAY",
+                sourceId: row.id,
+                remark: row.remark,
+              });
+            }
+          }
+          return updatedRows;
+        });
+        const data = request.select ? returned.map((row: any) => rowToApi(table, row)) : null;
+        res.json({ data: data && request.single ? data[0] ?? null : data, error: null });
+        return;
+      }
       let query: any = db.update(table).set(values).where(where);
       const returned = request.select ? await query.returning() : (await query, null);
       res.json({ data: returned?.map((row: any) => rowToApi(table, row)) ?? null, error: null });

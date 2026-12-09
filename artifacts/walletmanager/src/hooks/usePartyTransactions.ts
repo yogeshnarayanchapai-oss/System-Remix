@@ -264,36 +264,6 @@ export function useUpdatePartyTransaction() {
 
       if (error) throw error;
 
-      // Sync nepali_account_ledger entries linked to this party_transaction.
-      // Always wipe existing PARTY_RECEIVE/PARTY_PAY ledger rows tied to this
-      // entry, then re-create one if the updated row has a nepali_account_id.
-      const { error: delLedgerError } = await supabase
-        .from('nepali_account_ledger')
-        .delete()
-        .eq('source_id', id)
-        .in('source_type', ['PARTY_RECEIVE', 'PARTY_PAY']);
-
-      if (delLedgerError) throw delLedgerError;
-
-      if (result.nepali_account_id) {
-        const ledgerEntryType = result.entry_type === 'INCOMING' ? 'CREDIT' : 'DEBIT';
-        const sourceType = result.entry_type === 'INCOMING' ? 'PARTY_RECEIVE' : 'PARTY_PAY';
-
-        const { error: insLedgerError } = await supabase
-          .from('nepali_account_ledger')
-          .insert({
-            nepali_account_id: result.nepali_account_id,
-            entry_date: result.entry_date,
-            entry_type: ledgerEntryType,
-            amount_npr: result.amount_npr,
-            source_type: sourceType,
-            source_id: result.id,
-            remark: result.remark || null,
-          });
-
-        if (insLedgerError) throw insLedgerError;
-      }
-
       if (user) {
         await supabase.from('user_activity_logs').insert([{
           user_id: user.id,
