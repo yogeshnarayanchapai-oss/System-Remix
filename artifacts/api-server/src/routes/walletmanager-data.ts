@@ -18,6 +18,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import {
   db,
@@ -44,6 +45,7 @@ import {
   walletTransfers,
 } from "@workspace/db";
 import { requireWalletManagerAuth } from "./walletmanager-auth";
+import { ensureEditHistoryTable, recordRowEdits } from "../lib/walletmanager-edit-history";
 
 const router = Router();
 const tableMap: Record<string, any> = {
@@ -214,6 +216,46 @@ function readPolicy(tableName: string, user: WalletManagerUser): any | null {
     case "party_sessions":
       return sql`false`;
     default: return null;
+  }
+}
+
+const pairedTransferLedger = alias(walletNepaliAccountLedger, "paired_transfer_ledger");
+
+/**
+ * Rows an editor may list in activity views. Rows that belong only to accounts the
+ * editor cannot access are not returned at all; totals come from the global RPCs.
+ * A transfer is listed when either side is the editor's account (the other side's
+ * amount is still masked by applyActivityAmountAccess).
+ */
+function activityVisibilityPolicy(tableName: string, user: WalletManagerUser): any | null {
+  if (user.role === "ADMIN") return null;
+  switch (tableName) {
+    case "transactions":
+    case "wallet_transfers":
+      return readPolicy(tableName, user);
+    case "party_transactions":
+      return or(
+        partyTransactionScope(user),
+        and(isNull(walletPartyTransactions.nepaliAccountId), isNull(walletPartyTransactions.sourceTransactionId)),
+      );
+    case "nepali_account_ledger":
+      return or(
+        accountScope(walletNepaliAccountLedger.nepaliAccountId, user.nepaliAccountIds),
+        and(
+          eq(walletNepaliAccountLedger.sourceType, "TRANSFER"),
+          exists(
+            db.select({ id: pairedTransferLedger.id })
+              .from(pairedTransferLedger)
+              .where(and(
+                eq(pairedTransferLedger.sourceId, walletNepaliAccountLedger.sourceId),
+                eq(pairedTransferLedger.sourceType, "TRANSFER"),
+                accountScope(pairedTransferLedger.nepaliAccountId, user.nepaliAccountIds),
+              )),
+          ),
+        ),
+      );
+    default:
+      return sql`false`;
   }
 }
 
@@ -760,8 +802,11 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
   }
 
   try {
+    if (request.action === "delete" && user.role !== "ADMIN") {
+      throw new Error("You do not have permission to delete data. Only admins can delete.");
+    }
     const policy = request.action === "select"
-      ? includeMaskedRows ? null : readPolicy(request.table, user)
+      ? includeMaskedRows ? activityVisibilityPolicy(request.table, user) : readPolicy(request.table, user)
       : writePolicy(request.table, request.action, user);
     const userFilters = request.filters.map((filter) => filterExpression(table, filter));
     const ors = request.orFilters.map((filter) => filterExpression(table, filter));
@@ -858,9 +903,14 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
       await assertWritePolicy(request.table, request.action, rawValues, user);
       const values = rowToDatabaseNames(table, (rawValues[0] ?? {}) as Record<string, unknown>);
       if (request.table === "party_transactions") {
+        await ensureEditHistoryTable();
         const returned = await db.transaction(async (tx) => {
+          const beforeRows = await tx.select().from(walletPartyTransactions).where(where).for("update");
+          if (user.role !== "ADMIN" && !beforeRows.length) {
+            throw new Error("You do not have permission to change this data.");
+          }
           const updatedRows = await tx.update(walletPartyTransactions)
-            .set(values)
+            .set({ ...values, updatedAt: new Date() })
             .where(where)
             .returning();
           for (const row of updatedRows) {
@@ -880,10 +930,22 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
               });
             }
           }
+          await recordRowEdits(tx, "party_transactions", beforeRows, updatedRows, user);
           return updatedRows;
         });
         const data = request.select ? returned.map((row: any) => rowToApi(table, row)) : null;
         res.json({ data: data && request.single ? data[0] ?? null : data, error: null });
+        return;
+      }
+      if (request.table === "transactions") {
+        await ensureEditHistoryTable();
+        const returned = await db.transaction(async (tx) => {
+          const beforeRows = await tx.select().from(walletTransactions).where(where).for("update");
+          const updatedRows = await tx.update(walletTransactions).set(values).where(where).returning();
+          await recordRowEdits(tx, "transactions", beforeRows, updatedRows, user);
+          return updatedRows;
+        });
+        res.json({ data: request.select ? returned.map((row: any) => rowToApi(table, row)) : null, error: null });
         return;
       }
       let query: any = db.update(table).set(values).where(where);

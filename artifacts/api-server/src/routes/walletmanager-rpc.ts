@@ -16,6 +16,13 @@ import {
   walletTransfers,
 } from "@workspace/db";
 import { requireWalletManagerAuth } from "./walletmanager-auth";
+import {
+  EditValidationError,
+  PERMISSION_DENIED,
+  editTransaction,
+  getEditHistory,
+  listEditedRecords,
+} from "../lib/walletmanager-edit-history";
 
 const router = Router();
 const rpcBody = z.object({
@@ -27,8 +34,31 @@ interface WalletManagerUser {
   id: string;
   email: string;
   role: "ADMIN" | "EDITOR";
+  paypalAccountIds: string[];
   nepaliAccountIds: string[];
 }
+
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => !Number.isNaN(Date.parse(value)));
+const positiveNumber = z.union([z.number(), z.string().trim().min(1)])
+  .transform((value) => Number(value))
+  .refine((value) => Number.isFinite(value) && value > 0);
+const editTransactionArgs = z.object({
+  _id: z.string().uuid(),
+  txn_date: isoDate,
+  txn_type: z.enum(["INCOMING", "OUTGOING"]),
+  party_id: z.string().uuid(),
+  paypal_account_id: z.string().uuid(),
+  paypal_email_id: z.string().uuid().nullable(),
+  amount: positiveNumber,
+  rate: positiveNumber,
+  remark: z.string().max(5000).nullable().optional(),
+});
+const editHistoryArgs = z.object({
+  _records: z.array(z.object({
+    table_name: z.enum(["transactions", "party_transactions"]),
+    record_id: z.string().uuid(),
+  })).min(1).max(20),
+});
 
 function userFrom(res: any): WalletManagerUser {
   return res.locals.walletManagerUser as WalletManagerUser;
@@ -305,6 +335,82 @@ router.post("/walletmanager/rpc", requireWalletManagerAuth, async (req, res): Pr
         return;
       }
       res.json({ data: result, error: null });
+      return;
+    }
+
+    if (name === "walletmanager_edit_transaction") {
+      const parsedArgs = editTransactionArgs.safeParse(args);
+      if (!parsedArgs.success) {
+        res.status(400).json({ data: null, error: { message: "Invalid transaction details." } });
+        return;
+      }
+      const input = parsedArgs.data;
+      try {
+        const result = await editTransaction(user, {
+          id: input._id,
+          txnDate: input.txn_date,
+          txnType: input.txn_type,
+          partyId: input.party_id,
+          paypalAccountId: input.paypal_account_id,
+          paypalEmailId: input.paypal_email_id,
+          amount: input.amount,
+          rate: input.rate,
+          remark: input.remark?.trim() ? input.remark : null,
+        });
+        res.json({ data: result, error: null });
+      } catch (error) {
+        if (error instanceof Error && error.message === PERMISSION_DENIED) {
+          res.status(403).json({ data: null, error: { message: "You do not have access to this account." } });
+          return;
+        }
+        if (error instanceof EditValidationError) {
+          res.status(400).json({ data: null, error: { message: error.message } });
+          return;
+        }
+        throw error;
+      }
+      return;
+    }
+
+    if (name === "walletmanager_edited_records") {
+      res.json({ data: await listEditedRecords(user), error: null });
+      return;
+    }
+
+    if (name === "walletmanager_edit_history") {
+      const parsedArgs = editHistoryArgs.safeParse(args);
+      if (!parsedArgs.success) {
+        res.status(400).json({ data: null, error: { message: "Invalid history request." } });
+        return;
+      }
+      res.json({ data: await getEditHistory(user, parsedArgs.data._records), error: null });
+      return;
+    }
+
+    if (name === "walletmanager_daily_usd_totals") {
+      // All-account daily totals (aggregates only), identical for every role.
+      const startDate = args.start_date;
+      const endDate = args.end_date;
+      if (typeof startDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
+          typeof endDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+        res.status(400).json({ data: null, error: { message: "A valid date range is required." } });
+        return;
+      }
+      const rows = await db.select({
+        txn_date: walletTransactions.txnDate,
+        incoming: sql<string>`coalesce(sum(case when ${walletTransactions.txnType} = 'INCOMING' then ${walletTransactions.amount} else 0 end), 0)`,
+        outgoing: sql<string>`coalesce(sum(case when ${walletTransactions.txnType} = 'OUTGOING' then ${walletTransactions.amount} else 0 end), 0)`,
+      }).from(walletTransactions)
+        .where(and(gte(walletTransactions.txnDate, startDate), lte(walletTransactions.txnDate, endDate)))
+        .groupBy(walletTransactions.txnDate);
+      res.json({
+        data: rows.map((row) => ({
+          txn_date: row.txn_date,
+          incoming: Number(row.incoming) || 0,
+          outgoing: Number(row.outgoing) || 0,
+        })),
+        error: null,
+      });
       return;
     }
 

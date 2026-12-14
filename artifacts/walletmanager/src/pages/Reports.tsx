@@ -22,10 +22,10 @@ import { Button } from '@/components/ui/button';
 import { 
   useEmailPerformance, 
   usePaypalSummary,
-  useEmailsWithNoActivity
+  useEmailsWithNoActivity,
+  useDailyUsdTotals
 } from '@/hooks/useDashboard';
 import { PartyAnalytics } from '@/components/reports/PartyAnalytics';
-import { useTransactions } from '@/hooks/useTransactions';
 import { useSensitiveDataVisibility } from '@/hooks/useSensitiveDataVisibility';
 import { formatUSD } from '@/lib/format';
 import {
@@ -65,9 +65,11 @@ export default function Reports() {
   
   // Get last 30 days of transactions for daily chart
   const thirtyDaysAgo = format(subDays(new Date(), 30), 'yyyy-MM-dd');
-  const { data: recentTransactions, isLoading: txnLoading } = useTransactions({
-    dateFrom: thirtyDaysAgo,
-  });
+  // Daily totals include every account, so they are the same for admins and editors.
+  const { data: dailyTotals, isLoading: txnLoading } = useDailyUsdTotals(
+    thirtyDaysAgo,
+    format(new Date(), 'yyyy-MM-dd'),
+  );
 
   // Calculate daily totals - USD only (using amount, not total)
   const dailyData = (() => {
@@ -78,18 +80,8 @@ export default function Reports() {
 
     return days.map(day => {
       const dateStr = format(day, 'yyyy-MM-dd');
-      const dayTxns = recentTransactions?.filter(t => t.txn_date === dateStr) || [];
-      
-      let incoming = 0;
-      let outgoing = 0;
-      
-      dayTxns.forEach(txn => {
-        if (txn.txn_type === 'INCOMING') {
-          incoming += txn.amount; // USD amount
-        } else {
-          outgoing += txn.amount; // USD amount
-        }
-      });
+      const incoming = dailyTotals?.[dateStr]?.incoming ?? 0; // USD amount
+      const outgoing = dailyTotals?.[dateStr]?.outgoing ?? 0; // USD amount
 
       return {
         date: format(day, 'MMM d'),

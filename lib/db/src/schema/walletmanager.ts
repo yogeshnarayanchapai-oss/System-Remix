@@ -322,6 +322,20 @@ export const walletAccessLogs = pgTable("wm_access_logs", {
   index("wm_access_logs_status_idx").on(table.status),
 ]);
 
+// One row per edit of a transaction or party ledger entry. `changes` holds only
+// the fields that actually changed: [{ field, old, new, old_label?, new_label? }].
+export const walletEditHistory = pgTable("wm_edit_history", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tableName: text("table_name").notNull(),
+  recordId: uuid("record_id").notNull(),
+  editedBy: uuid("edited_by").notNull(),
+  editedByEmail: text("edited_by_email").notNull(),
+  editedAt: timestamp("edited_at", { withTimezone: true }).notNull().defaultNow(),
+  changes: jsonb("changes").notNull(),
+}, (table) => [
+  index("wm_edit_history_record_idx").on(table.tableName, table.recordId),
+]);
+
 export const walletUserActivityLogs = pgTable("wm_user_activity_logs", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull(),

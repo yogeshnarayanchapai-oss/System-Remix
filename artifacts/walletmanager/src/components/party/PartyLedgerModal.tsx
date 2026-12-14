@@ -40,6 +40,9 @@ import { useDeleteTransaction, useTransactions as useUsdTransactions } from '@/h
 import { usePartyBalanceSummary } from '@/hooks/useDashboard';
 import { formatNPR, formatDate } from '@/lib/format';
 import { useUserRole } from '@/hooks/useUserRole';
+import { TransactionEditDialog } from '@/components/transactions/TransactionEditDialog';
+import { EditedBadge } from '@/components/edit-history/EditedBadge';
+import type { EditRecordRef } from '@/hooks/useEditHistory';
 
 interface PartyInfo {
   id: string;
@@ -85,6 +88,8 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
   const [editDate, setEditDate] = useState('');
   const [editRemark, setEditRemark] = useState('');
   const [editNepaliAccountId, setEditNepaliAccountId] = useState<string | null>(null);
+  // Entries created from a transaction are edited through the transaction itself.
+  const [editTransactionId, setEditTransactionId] = useState<string | null>(null);
 
   // Date filter state - default to 7 days
   const [dateFilter, setDateFilter] = useState<DateFilterType>('7days');
@@ -161,6 +166,11 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
       }));
     return [...ledgerRows, ...missingLedgerRows];
   }, [transactions, usdTransactions, party?.party_name]);
+  // Transactions the user can open (editors: only wallets they have access to).
+  const editableTransactionIds = useMemo(
+    () => new Set((usdTransactions || []).filter((txn) => txn.can_view_amount !== false).map((txn) => txn.id)),
+    [usdTransactions],
+  );
   const { data: globalPartySummaries } = usePartyBalanceSummary();
   const globalPartySummary = globalPartySummaries?.find((item) => item.id === party?.id);
   const createEntry = useCreatePartyTransaction();
@@ -249,6 +259,10 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
   };
 
   const handleOpenEdit = (txn: PartyTransaction) => {
+    if (txn.source_transaction_id) {
+      setEditTransactionId(txn.source_transaction_id);
+      return;
+    }
     setEditTarget(txn);
     setEditType(txn.entry_type as 'INCOMING' | 'OUTGOING');
     setEditAmount(String(txn.amount_npr ?? ''));
@@ -441,20 +455,28 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
               ) : (
                 filteredTransactions?.map((txn) => {
                   const typeInfo = entryTypeLabels[txn.entry_type as PartyEntryType];
-                  const canManageEntry = isAdmin || (
-                    isEditor &&
-                    !txn.source_transaction_id &&
-                    txn.can_view_amount !== false
+                  const canEditEntry = txn.can_view_amount !== false && (
+                    txn.source_transaction_id
+                      ? isAdmin || editableTransactionIds.has(txn.source_transaction_id)
+                      : isAdmin || isEditor
                   );
+                  const canManageEntry = isAdmin || (isEditor && canEditEntry);
+                  const historyRecords: EditRecordRef[] = [
+                    ...(txn.id.startsWith('usd-') ? [] : [{ table_name: 'party_transactions' as const, record_id: txn.id }]),
+                    ...(txn.source_transaction_id ? [{ table_name: 'transactions' as const, record_id: txn.source_transaction_id }] : []),
+                  ];
                   
                   return (
                     <TableRow key={txn.id}>
                       <TableCell className="whitespace-nowrap">{formatDate(txn.entry_date)}</TableCell>
                       <TableCell>
-                        <StatusBadge variant={typeInfo.variant}>
-                          {typeInfo.icon}
-                          {typeInfo.label}
-                        </StatusBadge>
+                        <div className="flex items-center whitespace-nowrap">
+                          <StatusBadge variant={typeInfo.variant}>
+                            {typeInfo.icon}
+                            {typeInfo.label}
+                          </StatusBadge>
+                          <EditedBadge records={historyRecords} maskAmounts={txn.can_view_amount === false} />
+                        </div>
                       </TableCell>
                       <TableCell className="text-right font-mono font-semibold">
                         {txn.can_view_amount === false ? MASKED_AMOUNT : txn.amount_npr == null ? '—' : formatNPR(txn.amount_npr)}
@@ -471,7 +493,7 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="bg-popover">
-                              {!txn.source_transaction_id && (
+                              {canEditEntry && (
                                 <DropdownMenuItem onClick={() => handleOpenEdit(txn)}>
                                   <Pencil className="h-4 w-4 mr-2" />
                                   Edit
@@ -662,8 +684,13 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
         </DialogContent>
       </Dialog>
 
+      <TransactionEditDialog
+        transactionId={editTransactionId}
+        onOpenChange={(open) => { if (!open) setEditTransactionId(null); }}
+      />
+
       <ConfirmDialog
-         open={!!deleteTarget}
+         open={isAdmin && !!deleteTarget}
          onOpenChange={(open) => {
            if (!open) setDeleteTarget(null);
          }}

@@ -301,13 +301,15 @@ export default function Parties() {
                             >
                               <Edit2 className="h-4 w-4" />
                             </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => { if (!isAdmin) { toast.error("Contact Admin to perform this action"); return; } setDeleteId(party.id); }}
-                            >
-                              <Trash2 className="h-4 w-4 text-destructive" />
-                            </Button>
+                            {isAdmin && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => setDeleteId(party.id)}
+                              >
+                                <Trash2 className="h-4 w-4 text-destructive" />
+                              </Button>
+                            )}
                             <Link to={`/receivable-payable?party=${party.id}`}>
                               <Button variant="ghost" size="icon">
                                 <ChevronRight className="h-4 w-4" />

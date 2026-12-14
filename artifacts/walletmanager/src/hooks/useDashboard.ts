@@ -597,3 +597,29 @@ export function usePartyBalanceSummary() {
     },
   });
 }
+
+/**
+ * All-account USD totals per day (aggregates only), the same for every role.
+ */
+export function useDailyUsdTotals(startDate: string, endDate: string) {
+  const { user } = useAuth();
+
+  return useQuery({
+    queryKey: ['dashboard', 'daily-usd-totals', startDate, endDate],
+    enabled: !!user?.id,
+    queryFn: async (): Promise<Record<string, { incoming: number; outgoing: number }>> => {
+      const { data, error } = await (supabase as any).rpc('walletmanager_daily_usd_totals', {
+        start_date: startDate,
+        end_date: endDate,
+      });
+
+      if (error) throw error;
+
+      const byDate: Record<string, { incoming: number; outgoing: number }> = {};
+      for (const row of (data || []) as Array<{ txn_date: string; incoming: number; outgoing: number }>) {
+        byDate[row.txn_date] = { incoming: Number(row.incoming) || 0, outgoing: Number(row.outgoing) || 0 };
+      }
+      return byDate;
+    },
+  });
+}

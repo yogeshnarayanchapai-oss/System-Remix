@@ -26,7 +26,7 @@ export function NepaliAccountsTab({ hideSmallBalances }: NepaliAccountsTabProps)
   const [deleteAccountId, setDeleteAccountId] = useState<string | null>(null);
   
   const { data: accounts, isLoading } = useNepaliAccountsWithBalances();
-  const { isEditor } = useUserRole();
+  const { isEditor, isAdmin } = useUserRole();
   const { isVisible: showSensitive } = useSensitiveDataVisibility();
   const canRevealNprBalances = isEditor || showSensitive;
   const updateAccount = useUpdateNepaliAccount();
@@ -167,10 +167,12 @@ export function NepaliAccountsTab({ hideSmallBalances }: NepaliAccountsTabProps)
                           <Power className={`h-4 w-4 mr-2 ${account.status === 'ACTIVE' ? 'text-success' : 'text-muted-foreground'}`} />
                           {account.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setDeleteAccountId(account.id)} className="text-destructive focus:text-destructive">
-                          <Trash2 className="h-4 w-4 mr-2" />
-                          Delete
-                        </DropdownMenuItem>
+                        {isAdmin && (
+                          <DropdownMenuItem onClick={() => setDeleteAccountId(account.id)} className="text-destructive focus:text-destructive">
+                            <Trash2 className="h-4 w-4 mr-2" />
+                            Delete
+                          </DropdownMenuItem>
+                        )}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </TableCell>
@@ -199,7 +201,7 @@ export function NepaliAccountsTab({ hideSmallBalances }: NepaliAccountsTabProps)
       />
 
       <ConfirmDialog
-        open={!!deleteAccountId}
+        open={isAdmin && !!deleteAccountId}
         onOpenChange={() => setDeleteAccountId(null)}
         title="Delete Nepali Account"
         description="Are you sure you want to delete this account? This action cannot be undone."

@@ -3,6 +3,7 @@ import { supabase, withMaskedActivityRows } from '@/integrations/supabase/client
 import { toast } from 'sonner';
 import { useAuth } from './useAuth';
 import { NPR_ACCOUNT_BALANCE_HISTORY_QUERY_KEY } from './useAccountBalanceHistory';
+import { invalidateEditHistory } from './useEditHistory';
 
 export type PartyEntryType = 'INCOMING' | 'OUTGOING';
 
@@ -284,6 +285,7 @@ export function useUpdatePartyTransaction() {
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['nepali-accounts-with-balances'] });
       queryClient.invalidateQueries({ queryKey: ['user-activity-logs'] });
+      invalidateEditHistory(queryClient);
       toast.success('Entry updated');
     },
     onError: (error: Error) => {

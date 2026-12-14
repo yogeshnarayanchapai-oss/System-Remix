@@ -30,6 +30,8 @@ import { NepaliAccountSelect } from '@/components/nepali-accounts/NepaliAccountS
 import { PartySummary } from '@/lib/types';
 import { toast } from 'sonner';
 import { downloadCsv } from '@/lib/csv';
+import { TransactionEditDialog } from '@/components/transactions/TransactionEditDialog';
+import { EditedBadge } from '@/components/edit-history/EditedBadge';
 
 interface TransactionsTabProps {
   onViewParty?: (party: PartySummary) => void;
@@ -57,6 +59,8 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
 
   // Edit/Delete states
   const [editTarget, setEditTarget] = useState<PartyTransactionWithDetails | null>(null);
+  // Entries created from a transaction are edited through the transaction itself.
+  const [editTransactionId, setEditTransactionId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PartyTransactionWithDetails | null>(null);
   const [editDate, setEditDate] = useState('');
   const [editType, setEditType] = useState<string>('');
@@ -178,7 +182,17 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
     nepaliAccountId: selectedNprAccountId,
     remarkSearch: remarkSearch.trim() || undefined,
   });
-  const { isAdmin } = useUserRole();
+  const { isAdmin, isEditor } = useUserRole();
+  // Transactions the user can open (editors: only wallets they have access to).
+  const editableTransactionIds = useMemo(
+    () => new Set((usdTransactions || []).filter((txn) => txn.can_view_amount !== false).map((txn) => txn.id)),
+    [usdTransactions],
+  );
+  const canEditEntry = (txn: PartyTransactionWithDetails) => txn.can_view_amount !== false && (
+    txn.source_transaction_id
+      ? isAdmin || editableTransactionIds.has(txn.source_transaction_id)
+      : isAdmin || isEditor
+  );
   const accessibleNprAccountIds = useMemo(
     () => new Set((allAccessibleNepaliAccounts || []).map((account) => account.id)),
     [allAccessibleNepaliAccounts],
@@ -247,6 +261,10 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
   };
 
   const openEdit = (txn: PartyTransactionWithDetails) => {
+    if (txn.source_transaction_id) {
+      setEditTransactionId(txn.source_transaction_id);
+      return;
+    }
     setEditTarget(txn);
     setEditDate(txn.entry_date);
     setEditType(txn.entry_type);
@@ -581,12 +599,12 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
                   return <TableRow key={`txn-${txn.id}`} className="cursor-pointer hover:bg-muted/50" onClick={() => handleRowClick(txn.party_id, txn.party_name)}>
                     <TableCell className="whitespace-nowrap">{format(new Date(txn.entry_date), 'MMM d, yyyy')}</TableCell>
                     <TableCell className="font-medium">{txn.party_name}</TableCell>
-                    <TableCell><StatusBadge variant={getEntryTypeVariant(txn.entry_type)}>{getEntryTypeLabel(txn.entry_type)}</StatusBadge></TableCell>
+                    <TableCell><div className="flex items-center whitespace-nowrap"><StatusBadge variant={getEntryTypeVariant(txn.entry_type)}>{getEntryTypeLabel(txn.entry_type)}</StatusBadge><EditedBadge records={[...(txn.id.startsWith('usd-') ? [] : [{ table_name: 'party_transactions' as const, record_id: txn.id }]), ...(txn.source_transaction_id ? [{ table_name: 'transactions' as const, record_id: txn.source_transaction_id }] : [])]} maskAmounts={txn.can_view_amount === false} /></div></TableCell>
                     <TableCell className="text-right font-mono">{txn.can_view_amount === false ? '••••••' : txn.amount_npr == null ? '••••••' : formatNPR(txn.amount_npr)}</TableCell>
                     <TableCell><span className={txn.nepali_account_name ? '' : 'text-muted-foreground'}>{txn.nepali_account_name || 'None'}</span></TableCell>
                     <TableCell className="text-right font-mono">{!txn.nepali_account_id ? '—' : !isAdmin && !accessibleNprAccountIds.has(txn.nepali_account_id) ? '••••••' : nprBalanceHistoryLoading ? <Skeleton className="ml-auto h-5 w-24" /> : nprBalanceHistoryError ? 'Unavailable' : partyAccountBalanceText(txn.id)}</TableCell>
                     <TableCell className="max-w-[200px] truncate" title={txn.remark || ''}>{txn.remark || '-'}</TableCell>
-                    <TableCell>{isAdmin && txn.can_view_amount !== false && <DropdownMenu><DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}><Button variant="ghost" size="icon" className="h-8 w-8"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="bg-popover">{!txn.source_transaction_id && <DropdownMenuItem onClick={(e) => { e.stopPropagation(); openEdit(txn); }}><Pencil className="h-4 w-4 mr-2" />Edit</DropdownMenuItem>}<DropdownMenuItem onClick={(e) => { e.stopPropagation(); setDeleteTarget(txn); }} className="text-destructive focus:text-destructive"><Trash2 className="h-4 w-4 mr-2" />Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</TableCell>
+                    <TableCell>{(isAdmin || canEditEntry(txn)) && txn.can_view_amount !== false && <DropdownMenu><DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}><Button variant="ghost" size="icon" className="h-8 w-8"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="bg-popover">{canEditEntry(txn) && <DropdownMenuItem onClick={(e) => { e.stopPropagation(); openEdit(txn); }}><Pencil className="h-4 w-4 mr-2" />Edit</DropdownMenuItem>}{isAdmin && <DropdownMenuItem onClick={(e) => { e.stopPropagation(); setDeleteTarget(txn); }} className="text-destructive focus:text-destructive"><Trash2 className="h-4 w-4 mr-2" />Delete</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>}</TableCell>
                   </TableRow>;
                 })() : (() => {
                    const transfer = row.item;
@@ -674,9 +692,14 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
         </DialogContent>
       </Dialog>
 
+      <TransactionEditDialog
+        transactionId={editTransactionId}
+        onOpenChange={(open) => { if (!open) setEditTransactionId(null); }}
+      />
+
       {/* Delete Confirm */}
       <ConfirmDialog
-        open={!!deleteTarget}
+        open={isAdmin && !!deleteTarget}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
         title="Delete Entry"
         description={`Delete ${deleteTarget?.entry_type} entry of ${deleteTarget ? formatNPR(deleteTarget.amount_npr) : ''} for ${deleteTarget?.party_name}?`}
@@ -684,7 +707,7 @@ export function TransactionsTab({ onViewParty, initialDateFrom, initialDateTo }:
         variant="destructive"
       />
       <ConfirmDialog
-        open={!!deleteTransfer}
+        open={isAdmin && !!deleteTransfer}
         onOpenChange={(open) => !open && setDeleteTransfer(null)}
         title="Delete NPR Transfer"
         description={`Delete transfer of ${deleteTransfer ? formatNPR(deleteTransfer.amount_npr) : ''} from ${deleteTransfer?.from_account_name} to ${deleteTransfer?.to_account_name}?`}
