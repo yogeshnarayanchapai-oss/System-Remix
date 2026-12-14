@@ -3,7 +3,10 @@ import { supabase, withMaskedActivityRows } from '@/integrations/supabase/client
 import { Transaction, TxnType } from '@/lib/types';
 import { toast } from 'sonner';
 import { useAuth } from './useAuth';
-import { USD_ACCOUNT_BALANCE_HISTORY_QUERY_KEY } from './useAccountBalanceHistory';
+import {
+  NPR_ACCOUNT_BALANCE_HISTORY_QUERY_KEY,
+  USD_ACCOUNT_BALANCE_HISTORY_QUERY_KEY,
+} from './useAccountBalanceHistory';
 
 interface TransactionFilters {
   dateFrom?: string;
@@ -192,7 +195,6 @@ export function useCreateBulkTransactions() {
 
 export function useUpdateTransaction() {
   const queryClient = useQueryClient();
-  const { user } = useAuth();
   
   return useMutation({
     mutationFn: async ({ id, ...data }: {
@@ -205,20 +207,9 @@ export function useUpdateTransaction() {
       amount?: number;
       rate?: number;
       total?: number;
-      remark?: string;
-      reference_id?: string;
+      remark?: string | null;
+      reference_id?: string | null;
     }) => {
-      // Fetch current transaction (for backward-compatible party ledger sync
-      // when old party_transactions rows have NULL source_transaction_id)
-      const { data: beforeTxn, error: beforeError } = await supabase
-        .from('transactions')
-        .select('party_id, txn_date, txn_type, total, amount, rate')
-        .eq('id', id)
-        .single();
-
-      if (beforeError) throw beforeError;
-
-      // Update the transaction
       const { data: result, error } = await supabase
         .from('transactions')
         .update(data)
@@ -227,83 +218,17 @@ export function useUpdateTransaction() {
         .single();
       
       if (error) throw error;
-      
-      const updatedTxn = result as Transaction;
-
-      // Log activity with changes
-      if (user) {
-        await supabase.from('user_activity_logs').insert([{
-          user_id: user.id,
-          user_email: user.email || 'unknown',
-          action: 'TRANSACTION_UPDATE',
-          entity_type: 'transaction',
-          entity_id: id,
-          changes: {
-            before: { amount: beforeTxn.amount, rate: beforeTxn.rate, total: beforeTxn.total },
-            after: { amount: updatedTxn.amount, rate: updatedTxn.rate, total: updatedTxn.total },
-          },
-        }]);
-      }
-      
-      // Also update the linked party_transaction entry
-      const entryType = updatedTxn.txn_type === 'INCOMING' ? 'INCOMING' : 'OUTGOING';
-      const amountNpr = updatedTxn.amount * updatedTxn.rate;
-      
-      // Build remark: (amount*rate) format
-      const autoRemark = `(${updatedTxn.amount}*${updatedTxn.rate})`;
-      const finalRemark = updatedTxn.remark 
-        ? `${updatedTxn.remark}, ${autoRemark}`
-        : autoRemark;
-      
-      // 1) Preferred path: update by source_transaction_id
-      const { data: updatedPartyRows, error: partyError } = await supabase
-        .from('party_transactions')
-        .update({
-          party_id: updatedTxn.party_id,
-          entry_date: updatedTxn.txn_date,
-          entry_type: entryType,
-          amount_npr: amountNpr,
-          remark: finalRemark,
-        })
-        .eq('source_transaction_id', id)
-        .select('id');
-      
-      if (partyError) console.error('Failed to update party transaction:', partyError);
-
-      // 2) Backward-compatible path: old rows might have NULL source_transaction_id
-      // Try to find/update the matching old row by the PRE-update transaction values.
-      if (!partyError && (!updatedPartyRows || updatedPartyRows.length === 0)) {
-        const oldEntryType = beforeTxn.txn_type === 'INCOMING' ? 'INCOMING' : 'OUTGOING';
-
-        const { error: fallbackError } = await supabase
-          .from('party_transactions')
-          .update({
-            party_id: updatedTxn.party_id,
-            entry_date: updatedTxn.txn_date,
-            entry_type: entryType,
-            amount_npr: amountNpr,
-            remark: finalRemark,
-            source_transaction_id: id,
-          })
-          .is('source_transaction_id', null)
-          .eq('party_id', beforeTxn.party_id)
-          .eq('entry_date', beforeTxn.txn_date)
-          .eq('entry_type', oldEntryType)
-          .eq('amount_npr', beforeTxn.total);
-
-        if (fallbackError) {
-          console.error('Failed to fallback-update party transaction:', fallbackError);
-        }
-      }
-      
-      return updatedTxn;
+      return result as Transaction;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['transactions'] });
       queryClient.invalidateQueries({ queryKey: USD_ACCOUNT_BALANCE_HISTORY_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: NPR_ACCOUNT_BALANCE_HISTORY_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['party-transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['all-party-transactions'] });
       queryClient.invalidateQueries({ queryKey: ['party-ledger-summary'] });
+      queryClient.invalidateQueries({ queryKey: ['edit-history'] });
       queryClient.invalidateQueries({ queryKey: ['user-activity-logs'] });
       toast.success('Transaction updated');
     },

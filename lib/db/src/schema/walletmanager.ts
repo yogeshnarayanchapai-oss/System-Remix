@@ -338,3 +338,16 @@ export const walletUserActivityLogs = pgTable("wm_user_activity_logs", {
   index("wm_user_activity_logs_entity_idx").on(table.entityType),
   index("wm_user_activity_logs_user_idx").on(table.userId),
 ]);
+
+export const walletEditHistory = pgTable("wm_edit_history", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tableName: text("table_name").notNull(),
+  recordId: uuid("record_id").notNull(),
+  editedBy: uuid("edited_by").notNull(),
+  editorName: text("editor_name").notNull(),
+  editedAt: timestamp("edited_at", { withTimezone: true }).notNull().defaultNow(),
+  changes: jsonb("changes").notNull(),
+}, (table) => [
+  index("wm_edit_history_record_time_idx").on(table.tableName, table.recordId, table.editedAt),
+  index("wm_edit_history_editor_time_idx").on(table.editedBy, table.editedAt),
+]);

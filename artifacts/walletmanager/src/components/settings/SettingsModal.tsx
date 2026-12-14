@@ -15,6 +15,7 @@ import {
   useSetPrimaryAccount 
 } from '@/hooks/useActiveAccounts';
 import { ActiveAccount } from '@/lib/types';
+import { useUserRole } from '@/hooks/useUserRole';
 
 interface SettingsModalProps {
   open: boolean;
@@ -27,6 +28,7 @@ export function SettingsModal({ open, onOpenChange, embedded = false }: Settings
   const [editingAccount, setEditingAccount] = useState<ActiveAccount | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [visiblePasswords, setVisiblePasswords] = useState<Set<string>>(new Set());
+  const { isAdmin } = useUserRole();
 
   const { data: accounts, isLoading } = useActiveAccounts();
   const createAccount = useCreateActiveAccount();
@@ -165,13 +167,13 @@ export function SettingsModal({ open, onOpenChange, embedded = false }: Settings
                       >
                         <Edit2 className="h-4 w-4" />
                       </Button>
-                      <Button
+                      {isAdmin && <Button
                         variant="ghost"
                         size="icon"
                         onClick={() => setDeleteId(account.id)}
                       >
                         <Trash2 className="text-destructive h-4 w-4" />
-                      </Button>
+                      </Button>}
                     </div>
                   </TableCell>
                 </TableRow>

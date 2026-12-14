@@ -238,7 +238,7 @@ export default function NetworthSettings() {
               items={incomeItems}
               onAdd={() => openNew({ type: 'ASSET', group_name: 'INCOME' })}
               onEdit={openEdit}
-              onDelete={(id) => setConfirmId(id)}
+              onDelete={isAdmin ? (id) => setConfirmId(id) : undefined}
             />
             <CategoryColumn
               title="Expense"
@@ -246,7 +246,7 @@ export default function NetworthSettings() {
               items={expenseItems}
               onAdd={() => openNew({ type: 'LIABILITY', group_name: 'EXPENSE' })}
               onEdit={openEdit}
-              onDelete={(id) => setConfirmId(id)}
+              onDelete={isAdmin ? (id) => setConfirmId(id) : undefined}
             />
           </div>
 
@@ -258,7 +258,7 @@ export default function NetworthSettings() {
               items={assetItems}
               onAdd={() => openNew({ type: 'ASSET', group_name: 'LIQUID_ASSETS' })}
               onEdit={openEdit}
-              onDelete={(id) => setConfirmId(id)}
+              onDelete={isAdmin ? (id) => setConfirmId(id) : undefined}
             />
             <CategoryColumn
               title="Liabilities"
@@ -266,7 +266,7 @@ export default function NetworthSettings() {
               items={liabilityItems}
               onAdd={() => openNew({ type: 'LIABILITY', group_name: 'SHORT_TERM_LIABILITIES' })}
               onEdit={openEdit}
-              onDelete={(id) => setConfirmId(id)}
+              onDelete={isAdmin ? (id) => setConfirmId(id) : undefined}
             />
           </div>
         </TabsContent>
@@ -378,7 +378,7 @@ function CategoryColumn({
   items: NetworthCategory[];
   onAdd: () => void;
   onEdit: (c: NetworthCategory) => void;
-  onDelete: (id: string) => void;
+  onDelete?: (id: string) => void;
 }) {
   return (
     <Card className={`border-2 ${accentClass.split(' ').filter((c) => c.startsWith('border-')).join(' ')}`}>
@@ -407,9 +407,9 @@ function CategoryColumn({
                   <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => onEdit(c)}>
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
-                  <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => onDelete(c.id)}>
+                  {onDelete && <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => onDelete(c.id)}>
                     <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                  </Button>
+                  </Button>}
                 </div>
               </li>
             ))}

@@ -1,6 +1,5 @@
 import { useState, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { toast } from 'sonner';
 import { useUserRole } from '@/hooks/useUserRole';
 import { format, subDays } from 'date-fns';
 import { 
@@ -36,7 +35,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { cn } from '@/lib/utils';
-import { useTransactions, useDeleteTransaction, useUpdateTransaction } from '@/hooks/useTransactions';
+import { useTransactions, useDeleteTransaction } from '@/hooks/useTransactions';
 import { useWalletTransfers, useDeleteWalletTransfer } from '@/hooks/useWalletTransfers';
 import { useUsdAccountBalanceHistory } from '@/hooks/useAccountBalanceHistory';
 import { useActivePaypalAccounts, usePaypalAccounts } from '@/hooks/usePaypalAccounts';
@@ -44,9 +43,11 @@ import { useParties } from '@/hooks/useParties';
 import { useSensitiveDataVisibility } from '@/hooks/useSensitiveDataVisibility';
 import { formatDate, formatUSD, formatNumber } from '@/lib/format';
 import { Transaction } from '@/lib/types';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { BulkTransactionModal } from '@/components/transactions/BulkTransactionModal';
 import { TransferModal } from '@/components/transfers/TransferModal';
+import { TransactionEditDialog } from '@/components/transactions/TransactionEditDialog';
+import { useEditHistory } from '@/hooks/useEditHistory';
+import { EditHistoryBadge } from '@/components/ui/EditHistoryBadge';
 
 export default function Transactions() {
   const [searchParams] = useSearchParams();
@@ -174,25 +175,12 @@ export default function Transactions() {
     return balance != null ? formatUSD(balance) : '—';
   };
   
-  const updateTransaction = useUpdateTransaction();
   const deleteTransaction = useDeleteTransaction();
   const deleteTransfer = useDeleteWalletTransfer();
 
-  const notifyAdmin = () => toast.error("Contact Admin to perform this action");
-
   const handleEdit = (txn: Transaction) => {
-    if (!isAdmin) { notifyAdmin(); return; }
+    if (!isAdmin && (!txn.paypal_account_id || !accessibleWalletIds.has(txn.paypal_account_id) || txn.can_view_amount === false)) return;
     setEditingTxn(txn);
-  };
-  const handleUpdateSubmit = async () => {
-    if (!editingTxn) return;
-    await updateTransaction.mutateAsync({
-      id: editingTxn.id, txn_date: editingTxn.txn_date, txn_type: editingTxn.txn_type,
-      party_id: editingTxn.party_id, paypal_account_id: editingTxn.paypal_account_id,
-      paypal_email_id: editingTxn.paypal_email_id, amount: editingTxn.amount, rate: editingTxn.rate,
-      total: editingTxn.amount * editingTxn.rate, remark: editingTxn.remark || undefined,
-    });
-    setEditingTxn(null);
   };
 
   const handleDelete = async () => { 
@@ -208,6 +196,20 @@ export default function Transactions() {
       setDeleteTransferId(null);
     }
   };
+
+  const visibleTransactionIds = activityRows
+    .filter((row): row is Extract<ActivityRow, { kind: 'transaction' }> => row.kind === 'transaction')
+    .map((row) => row.transaction.id);
+  const { data: editHistory = [] } = useEditHistory('transactions', visibleTransactionIds);
+  const editHistoryById = useMemo(() => {
+    const grouped = new Map<string, typeof editHistory>();
+    for (const item of editHistory) {
+      const current = grouped.get(item.record_id) || [];
+      current.push(item);
+      grouped.set(item.record_id, current);
+    }
+    return grouped;
+  }, [editHistory]);
 
   const exportCSV = () => {
     if (!activityRows.length) return;
@@ -320,7 +322,7 @@ export default function Transactions() {
                        <TableHead>Date</TableHead><TableHead>Activity</TableHead><TableHead>Party / From</TableHead><TableHead>Wallet / To</TableHead><TableHead>Details</TableHead>
                        <TableHead className="text-right">Amount (USD)</TableHead>
                       <TableHead className="text-right">Balance After (USD)</TableHead>
-                       <TableHead>Remark</TableHead><TableHead className="w-[100px]">{isAdmin ? 'Actions' : ''}</TableHead>
+                       <TableHead>Remark</TableHead><TableHead className="w-[100px]">{isAdmin || role === 'EDITOR' ? 'Actions' : ''}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -333,7 +335,9 @@ export default function Transactions() {
                          return <TableRow key={`transaction-${txn.id}`}>
                          <TableCell className="whitespace-nowrap">{formatDate(txn.txn_date)}</TableCell>
                          <TableCell><StatusBadge variant={txn.txn_type === 'INCOMING' ? 'incoming' : 'outgoing'}>{txn.txn_type === 'INCOMING' ? <><ArrowDownLeft className="mr-1 h-3 w-3" /> Incoming</> : <><ArrowUpRight className="mr-1 h-3 w-3" /> Outgoing</>}</StatusBadge></TableCell>
-                         <TableCell className="font-medium">{txn.parties?.party_name}</TableCell>
+                          <TableCell className="font-medium">
+                            <span className="inline-flex items-center gap-2">{txn.parties?.party_name}<EditHistoryBadge records={editHistoryById.get(txn.id) || []} /></span>
+                          </TableCell>
                          <TableCell>{txn.paypal_accounts?.paypal_name}{(txn.paypal_accounts as any)?.tag && <span className="ml-1.5 text-[10px] font-medium text-pink-600 dark:text-pink-400">{(txn.paypal_accounts as any).tag}</span>}<div className="text-xs text-muted-foreground">{txn.paypal_emails?.email || '-'}</div></TableCell>
                           <TableCell className="text-xs text-muted-foreground">Rate: {canViewAmount ? txn.rate.toFixed(2) : MASK}<br />NPR Total: {canViewAmount ? formatNumber(txn.total) : MASK}</TableCell>
                           <TableCell className="text-right font-mono">{canViewAmount ? formatUSD(txn.amount) : MASK}</TableCell>
@@ -346,7 +350,7 @@ export default function Transactions() {
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground max-w-[150px] truncate">{txn.remark || '-'}</TableCell>
                          <TableCell>
-                           {isAdmin && (
+                            {(isAdmin || (role === 'EDITOR' && txn.can_view_amount !== false && !!txn.paypal_account_id && accessibleWalletIds.has(txn.paypal_account_id))) && (
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                               <Button variant="ghost" size="icon">
@@ -354,14 +358,14 @@ export default function Transactions() {
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="bg-popover">
-                              <DropdownMenuItem onClick={() => handleEdit(txn)}>
+                               {(isAdmin || role === 'EDITOR') && <DropdownMenuItem onClick={() => handleEdit(txn)}>
                                 <Edit2 className="h-4 w-4 mr-2" />
                                 Edit
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => { if (!isAdmin) { notifyAdmin(); return; } setDeleteId(txn.id); }} className="text-destructive focus:text-destructive">
+                               </DropdownMenuItem>}
+                               {isAdmin && <DropdownMenuItem onClick={() => setDeleteId(txn.id)} className="text-destructive focus:text-destructive">
                                 <Trash2 className="h-4 w-4 mr-2" />
                                 Delete
-                              </DropdownMenuItem>
+                               </DropdownMenuItem>}
                             </DropdownMenuContent>
                           </DropdownMenu>
                            )}
@@ -396,7 +400,7 @@ export default function Transactions() {
       <BulkTransactionModal open={showBulkModal} onOpenChange={setShowBulkModal} />
       <TransferModal open={showTransferModal} onOpenChange={setShowTransferModal} />
 
-      <Dialog open={!!editingTxn} onOpenChange={() => setEditingTxn(null)}><DialogContent className="max-w-md"><DialogHeader><DialogTitle>Edit Transaction</DialogTitle></DialogHeader>{editingTxn && (<div className="space-y-4"><div className="form-field"><Label>Date</Label><Input type="date" value={editingTxn.txn_date} onChange={(e) => setEditingTxn({...editingTxn, txn_date: e.target.value})} /></div><div className="form-field"><Label>Amount</Label><Input type="text" inputMode="decimal" value={editingTxn.amount} onChange={(e) => { const val = e.target.value; if (val === '' || /^\d*\.?\d*$/.test(val)) setEditingTxn({...editingTxn, amount: parseFloat(val) || 0}); }} className="[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" /></div><div className="form-field"><Label>Rate</Label><Input type="text" inputMode="decimal" value={editingTxn.rate} onChange={(e) => { const val = e.target.value; if (val === '' || /^\d*\.?\d*$/.test(val)) setEditingTxn({...editingTxn, rate: parseFloat(val) || 0}); }} className="[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" /></div><div className="form-field"><Label>NPR Total</Label><Input type="text" value={formatNumber(editingTxn.amount * editingTxn.rate)} readOnly className="bg-muted" /></div><div className="form-field"><Label>Remark</Label><Input value={editingTxn.remark || ''} onChange={(e) => setEditingTxn({...editingTxn, remark: e.target.value})} /></div></div>)}<DialogFooter><Button variant="outline" onClick={() => setEditingTxn(null)}>Cancel</Button><Button onClick={handleUpdateSubmit} disabled={updateTransaction.isPending}>Save</Button></DialogFooter></DialogContent></Dialog>
+      <TransactionEditDialog transaction={editingTxn} open={!!editingTxn} onOpenChange={(open) => !open && setEditingTxn(null)} />
 
       <ConfirmDialog open={!!deleteId} onOpenChange={() => setDeleteId(null)} title="Delete Transaction" description="Are you sure you want to delete this transaction? This action cannot be undone." confirmLabel="Delete" onConfirm={handleDelete} variant="destructive" />
       <ConfirmDialog open={!!deleteTransferId} onOpenChange={() => setDeleteTransferId(null)} title="Delete Transfer" description="Are you sure you want to delete this transfer? This will affect wallet balance calculations." confirmLabel="Delete" onConfirm={handleDeleteTransfer} variant="destructive" />

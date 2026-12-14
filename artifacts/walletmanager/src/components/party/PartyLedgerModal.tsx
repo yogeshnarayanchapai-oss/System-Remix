@@ -40,6 +40,11 @@ import { useDeleteTransaction, useTransactions as useUsdTransactions } from '@/h
 import { usePartyBalanceSummary } from '@/hooks/useDashboard';
 import { formatNPR, formatDate } from '@/lib/format';
 import { useUserRole } from '@/hooks/useUserRole';
+import { TransactionEditDialog } from '@/components/transactions/TransactionEditDialog';
+import { EditHistoryBadge } from '@/components/ui/EditHistoryBadge';
+import { useEditHistory } from '@/hooks/useEditHistory';
+import { Transaction } from '@/lib/types';
+import { toast } from 'sonner';
 
 interface PartyInfo {
   id: string;
@@ -85,6 +90,7 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
   const [editDate, setEditDate] = useState('');
   const [editRemark, setEditRemark] = useState('');
   const [editNepaliAccountId, setEditNepaliAccountId] = useState<string | null>(null);
+  const [editingSourceTransaction, setEditingSourceTransaction] = useState<Transaction | null>(null);
 
   // Date filter state - default to 7 days
   const [dateFilter, setDateFilter] = useState<DateFilterType>('7days');
@@ -161,6 +167,24 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
       }));
     return [...ledgerRows, ...missingLedgerRows];
   }, [transactions, usdTransactions, party?.party_name]);
+  const sourceTransactionIds = allTransactions
+    .map((txn) => txn.source_transaction_id)
+    .filter((id): id is string => !!id);
+  const manualEntryIds = allTransactions
+    .filter((txn) => !txn.source_transaction_id && !txn.id.startsWith('usd-'))
+    .map((txn) => txn.id);
+  const { data: sourceHistory = [] } = useEditHistory('transactions', sourceTransactionIds, open);
+  const { data: manualHistory = [] } = useEditHistory('party_transactions', manualEntryIds, open);
+  const historyByRecord = useMemo(() => {
+    const grouped = new Map<string, typeof sourceHistory>();
+    for (const item of [...sourceHistory, ...manualHistory]) {
+      const list = grouped.get(item.record_id) || [];
+      list.push(item);
+      grouped.set(item.record_id, list);
+    }
+    for (const list of grouped.values()) list.sort((a, b) => b.edited_at.localeCompare(a.edited_at));
+    return grouped;
+  }, [sourceHistory, manualHistory]);
   const { data: globalPartySummaries } = usePartyBalanceSummary();
   const globalPartySummary = globalPartySummaries?.find((item) => item.id === party?.id);
   const createEntry = useCreatePartyTransaction();
@@ -249,6 +273,15 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
   };
 
   const handleOpenEdit = (txn: PartyTransaction) => {
+    if (txn.source_transaction_id) {
+      const source = usdTransactions?.find((item) => item.id === txn.source_transaction_id);
+      if (!source) {
+        toast.error('Could not load the original transaction. Refresh and try again.');
+        return;
+      }
+      setEditingSourceTransaction(source);
+      return;
+    }
     setEditTarget(txn);
     setEditType(txn.entry_type as 'INCOMING' | 'OUTGOING');
     setEditAmount(String(txn.amount_npr ?? ''));
@@ -441,15 +474,19 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
               ) : (
                 filteredTransactions?.map((txn) => {
                   const typeInfo = entryTypeLabels[txn.entry_type as PartyEntryType];
-                  const canManageEntry = isAdmin || (
-                    isEditor &&
-                    !txn.source_transaction_id &&
-                    txn.can_view_amount !== false
-                  );
+                  const canManageEntry = isAdmin || (isEditor && txn.can_view_amount !== false);
+                  const history = txn.source_transaction_id
+                    ? [
+                        ...(historyByRecord.get(txn.source_transaction_id) || []),
+                        ...(!txn.id.startsWith('usd-') ? historyByRecord.get(txn.id) || [] : []),
+                      ].sort((a, b) => b.edited_at.localeCompare(a.edited_at))
+                    : historyByRecord.get(txn.id) || [];
                   
                   return (
                     <TableRow key={txn.id}>
-                      <TableCell className="whitespace-nowrap">{formatDate(txn.entry_date)}</TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <span className="inline-flex items-center gap-2">{formatDate(txn.entry_date)}<EditHistoryBadge records={history} /></span>
+                      </TableCell>
                       <TableCell>
                         <StatusBadge variant={typeInfo.variant}>
                           {typeInfo.icon}
@@ -471,12 +508,10 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="bg-popover">
-                              {!txn.source_transaction_id && (
-                                <DropdownMenuItem onClick={() => handleOpenEdit(txn)}>
-                                  <Pencil className="h-4 w-4 mr-2" />
-                                  Edit
-                                </DropdownMenuItem>
-                              )}
+                              <DropdownMenuItem onClick={() => handleOpenEdit(txn)}>
+                                <Pencil className="h-4 w-4 mr-2" />
+                                Edit
+                              </DropdownMenuItem>
                               {isAdmin && (
                                 <DropdownMenuItem onClick={() => setDeleteTarget(txn)} className="text-destructive focus:text-destructive">
                                   <Trash2 className="h-4 w-4 mr-2" />
@@ -661,6 +696,11 @@ export function PartyLedgerModal({ party, open, onOpenChange }: Props) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <TransactionEditDialog
+        transaction={editingSourceTransaction}
+        open={!!editingSourceTransaction}
+        onOpenChange={(open) => { if (!open) setEditingSourceTransaction(null); }}
+      />
 
       <ConfirmDialog
          open={!!deleteTarget}

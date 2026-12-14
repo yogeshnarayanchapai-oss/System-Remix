@@ -435,10 +435,10 @@ export default function WalletAccounts() {
                                 <Power className={`h-4 w-4 mr-2 ${account.is_active ? 'text-success' : 'text-muted-foreground'}`} />
                                 {account.is_active ? 'Deactivate' : 'Activate'}
                               </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => { if (!isAdmin) { notifyAdmin(); return; } setDeleteAccountId(account.id); }} className="text-destructive focus:text-destructive">
+                              {isAdmin && <DropdownMenuItem onClick={() => setDeleteAccountId(account.id)} className="text-destructive focus:text-destructive">
                                 <Trash2 className="h-4 w-4 mr-2" />
                                 Delete
-                              </DropdownMenuItem>
+                              </DropdownMenuItem>}
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </TableCell>

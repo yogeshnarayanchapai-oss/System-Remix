@@ -23,6 +23,7 @@ import {
   db,
   walletAccessLogs,
   walletActiveAccounts,
+  walletEditHistory,
   walletNepaliAccountLedger,
   walletNepaliAccounts,
   walletNetworthCategories,
@@ -65,6 +66,7 @@ const tableMap: Record<string, any> = {
   transactions: walletTransactions,
   user_account_access: walletUserAccountAccess,
   user_activity_logs: walletUserActivityLogs,
+  edit_history: walletEditHistory,
   user_roles: walletUserRoles,
   users: walletUsers,
   wallet_transfers: walletTransfers,
@@ -174,6 +176,42 @@ function removeGeneratedAmountRemark(value: unknown): unknown {
   return cleaned || null;
 }
 
+function getChangedFields(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  fields: string[],
+): Record<string, { old_value: unknown; new_value: unknown }> {
+  const numericFields = new Set(["amount", "rate", "total", "amount_npr"]);
+  const changes: Record<string, { old_value: unknown; new_value: unknown }> = {};
+  for (const field of fields) {
+    const property = field.replace(/_([a-z])/g, (_match, letter: string) => letter.toUpperCase());
+    const oldValue = before[property] ?? null;
+    const newValue = after[property] ?? null;
+    const same = numericFields.has(field)
+      ? Number(oldValue ?? 0) === Number(newValue ?? 0)
+      : oldValue === newValue;
+    if (!same) changes[field] = { old_value: oldValue, new_value: newValue };
+  }
+  return changes;
+}
+
+async function insertEditHistory(
+  tx: any,
+  user: WalletManagerUser,
+  tableName: "transactions" | "party_transactions",
+  recordId: string,
+  changes: Record<string, { old_value: unknown; new_value: unknown }>,
+): Promise<void> {
+  if (!Object.keys(changes).length) return;
+  await tx.insert(walletEditHistory).values({
+    tableName,
+    recordId,
+    editedBy: user.id,
+    editorName: user.email || "Unknown user",
+    changes,
+  });
+}
+
 function partyTransactionScope(user: WalletManagerUser): any {
   const nprAccountScope = accountScope(walletPartyTransactions.nepaliAccountId, user.nepaliAccountIds);
   const usdTransactionScope = user.paypalAccountIds.length
@@ -187,7 +225,11 @@ function partyTransactionScope(user: WalletManagerUser): any {
     )
     : sql`false`;
 
-  return or(nprAccountScope, usdTransactionScope);
+  const unassignedManualEntry = and(
+    isNull(walletPartyTransactions.nepaliAccountId),
+    isNull(walletPartyTransactions.sourceTransactionId),
+  );
+  return or(nprAccountScope, usdTransactionScope, unassignedManualEntry);
 }
 
 function readPolicy(tableName: string, user: WalletManagerUser): any | null {
@@ -204,6 +246,23 @@ function readPolicy(tableName: string, user: WalletManagerUser): any | null {
     case "nepali_accounts": return accountScope(walletNepaliAccounts.id, user.nepaliAccountIds);
     case "party_transactions": return partyTransactionScope(user);
     case "nepali_account_ledger": return accountScope(walletNepaliAccountLedger.nepaliAccountId, user.nepaliAccountIds);
+    case "edit_history":
+      return or(
+        and(
+          eq(walletEditHistory.tableName, "transactions"),
+          exists(db.select({ id: walletTransactions.id }).from(walletTransactions).where(and(
+            eq(walletTransactions.id, walletEditHistory.recordId),
+            accountScope(walletTransactions.paypalAccountId, user.paypalAccountIds),
+          ))),
+        ),
+        and(
+          eq(walletEditHistory.tableName, "party_transactions"),
+          exists(db.select({ id: walletPartyTransactions.id }).from(walletPartyTransactions).where(and(
+            eq(walletPartyTransactions.id, walletEditHistory.recordId),
+            partyTransactionScope(user),
+          ))),
+        ),
+      );
     case "user_account_access": return eq(walletUserAccountAccess.userId, user.id);
     case "user_roles": return eq(walletUserRoles.userId, user.id);
     case "users": return eq(walletUsers.id, user.id);
@@ -255,10 +314,11 @@ async function assertWritePolicy(
 ): Promise<void> {
   if (user.role === "ADMIN") return;
   const denied = () => { throw new Error("You do not have permission to change this data."); };
+  if (action === "delete") denied();
+  if (action === "upsert") denied();
   const editorCreateOnlyTables = new Set([
     "paypal_accounts",
     "paypal_emails",
-    "transactions",
     "wallet_transfers",
     "party_transactions",
     "nepali_account_ledger",
@@ -266,7 +326,51 @@ async function assertWritePolicy(
     "parties",
   ]);
   const editorMayEditPartyEntry = tableName === "party_transactions" && action === "update";
+  const editorMayEditTransaction = tableName === "transactions" && action === "update";
   if (editorCreateOnlyTables.has(tableName) && action !== "insert" && !editorMayEditPartyEntry) denied();
+  if (editorMayEditTransaction) {
+    const editableFields = new Set([
+      "txn_date",
+      "txn_type",
+      "party_id",
+      "paypal_account_id",
+      "paypal_email_id",
+      "amount",
+      "rate",
+      "total",
+      "remark",
+      "reference_id",
+    ]);
+    const requiredEditFields = [
+      "txn_date",
+      "txn_type",
+      "party_id",
+      "paypal_account_id",
+      "amount",
+      "rate",
+      "total",
+    ];
+    if (values.length !== 1 || requiredEditFields.some((key) => values[0]?.[key] === undefined) ||
+        !Object.keys(values[0]).length ||
+        Object.keys(values[0]).some((key) => !editableFields.has(key))) denied();
+    if (values.some((row) =>
+      (row.amount !== undefined && (!Number.isFinite(Number(row.amount)) || Number(row.amount) <= 0)) ||
+      (row.rate !== undefined && (!Number.isFinite(Number(row.rate)) || Number(row.rate) <= 0)) ||
+      (row.total !== undefined && (!Number.isFinite(Number(row.total)) || Number(row.total) <= 0)) ||
+      (row.txn_type !== undefined && !["INCOMING", "OUTGOING"].includes(String(row.txn_type))) ||
+      (row.txn_date !== undefined &&
+        (typeof row.txn_date !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(row.txn_date) ||
+          Number.isNaN(Date.parse(row.txn_date))))
+    )) denied();
+    if (values.some((row) =>
+      Math.round(Number(row.amount) * Number(row.rate) * 100) / 100 !== Math.round(Number(row.total) * 100) / 100
+    )) denied();
+    if (values.some((row) =>
+      row.paypal_account_id !== undefined &&
+      (typeof row.paypal_account_id !== "string" || !user.paypalAccountIds.includes(row.paypal_account_id))
+    )) denied();
+  }
   if (editorMayEditPartyEntry) {
     const editableFields = new Set([
       "entry_date",
@@ -761,7 +865,7 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
 
   try {
     const policy = request.action === "select"
-      ? includeMaskedRows ? null : readPolicy(request.table, user)
+      ? readPolicy(request.table, user)
       : writePolicy(request.table, request.action, user);
     const userFilters = request.filters.map((filter) => filterExpression(table, filter));
     const ors = request.orFilters.map((filter) => filterExpression(table, filter));
@@ -857,13 +961,159 @@ router.post("/walletmanager/data", requireWalletManagerAuth, async (req, res): P
       }
       await assertWritePolicy(request.table, request.action, rawValues, user);
       const values = rowToDatabaseNames(table, (rawValues[0] ?? {}) as Record<string, unknown>);
+      if (request.table === "transactions") {
+        const returned = await db.transaction(async (tx) => {
+          const beforeRows = await tx.select().from(walletTransactions).where(where).for("update");
+          if (user.role === "EDITOR" && beforeRows.length !== 1) {
+            throw new Error("You do not have permission to change this data.");
+          }
+          if (user.role === "EDITOR") {
+            const emailId = rawValues[0]?.paypal_email_id;
+            const targetAccountId = rawValues[0]?.paypal_account_id;
+            if (typeof emailId === "string") {
+              const [email] = await tx.select({
+                id: walletPaypalEmails.id,
+                paypalAccountId: walletPaypalEmails.paypalAccountId,
+              }).from(walletPaypalEmails).where(eq(walletPaypalEmails.id, emailId)).limit(1);
+              if (!email || email.paypalAccountId !== targetAccountId) {
+                throw new Error("Choose an email that belongs to the selected accessible wallet.");
+              }
+            }
+          }
+
+          const updatedRows = await tx.update(walletTransactions)
+            .set({ ...values, updatedAt: new Date() })
+            .where(where)
+            .returning();
+
+          const transactionFields = [
+            "txn_date",
+            "txn_type",
+            "party_id",
+            "paypal_account_id",
+            "paypal_email_id",
+            "amount",
+            "rate",
+            "total",
+            "remark",
+            "reference_id",
+          ];
+          const partyFields = [
+            "party_id",
+            "entry_date",
+            "entry_type",
+            "amount_npr",
+            "remark",
+            "nepali_account_id",
+          ];
+
+          for (const updatedTxn of updatedRows) {
+            const beforeTxn = beforeRows.find((row) => row.id === updatedTxn.id);
+            if (!beforeTxn) continue;
+            await insertEditHistory(
+              tx,
+              user,
+              "transactions",
+              updatedTxn.id,
+              getChangedFields(beforeTxn as any, updatedTxn as any, transactionFields),
+            );
+
+            const partyEntryType = updatedTxn.txnType === "INCOMING" ? "INCOMING" : "OUTGOING";
+            const autoRemark = `(${updatedTxn.amount}*${updatedTxn.rate})`;
+            const finalRemark = updatedTxn.remark
+              ? `${updatedTxn.remark}, ${autoRemark}`
+              : autoRemark;
+            let linkedRows = await tx.select().from(walletPartyTransactions)
+              .where(eq(walletPartyTransactions.sourceTransactionId, updatedTxn.id))
+              .for("update");
+
+            if (!linkedRows.length) {
+              const legacyRows = await tx.select().from(walletPartyTransactions).where(and(
+                isNull(walletPartyTransactions.sourceTransactionId),
+                eq(walletPartyTransactions.partyId, beforeTxn.partyId),
+                eq(walletPartyTransactions.entryDate, beforeTxn.txnDate),
+                eq(walletPartyTransactions.entryType, beforeTxn.txnType),
+                eq(walletPartyTransactions.amountNpr, beforeTxn.total),
+              )).limit(2).for("update");
+              if (legacyRows.length > 1) {
+                throw new Error("This transaction has multiple possible legacy party entries. Ask an admin to resolve the link before editing.");
+              }
+              linkedRows = legacyRows;
+            }
+
+            for (const beforeParty of linkedRows) {
+              const [updatedParty] = await tx.update(walletPartyTransactions)
+                .set({
+                  partyId: updatedTxn.partyId,
+                  entryDate: updatedTxn.txnDate,
+                  entryType: partyEntryType,
+                  amountNpr: updatedTxn.total,
+                  remark: finalRemark,
+                  sourceTransactionId: updatedTxn.id,
+                  updatedAt: new Date(),
+                })
+                .where(eq(walletPartyTransactions.id, beforeParty.id))
+                .returning();
+              if (!updatedParty) continue;
+
+              await tx.delete(walletNepaliAccountLedger).where(and(
+                eq(walletNepaliAccountLedger.sourceId, updatedParty.id),
+                inArray(walletNepaliAccountLedger.sourceType, ["PARTY_RECEIVE", "PARTY_PAY"]),
+              ));
+              if (updatedParty.nepaliAccountId) {
+                await tx.insert(walletNepaliAccountLedger).values({
+                  nepaliAccountId: updatedParty.nepaliAccountId,
+                  entryDate: updatedParty.entryDate,
+                  entryType: updatedParty.entryType === "INCOMING" ? "CREDIT" : "DEBIT",
+                  amountNpr: updatedParty.amountNpr,
+                  sourceType: updatedParty.entryType === "INCOMING" ? "PARTY_RECEIVE" : "PARTY_PAY",
+                  sourceId: updatedParty.id,
+                  remark: updatedParty.remark,
+                });
+              }
+              await insertEditHistory(
+                tx,
+                user,
+                "party_transactions",
+                updatedParty.id,
+                getChangedFields(beforeParty as any, updatedParty as any, partyFields),
+              );
+            }
+          }
+          return updatedRows;
+        });
+        const data = request.select ? returned.map((row: any) => rowToApi(table, row)) : null;
+        res.json({ data: data && request.single ? data[0] ?? null : data, error: null });
+        return;
+      }
       if (request.table === "party_transactions") {
         const returned = await db.transaction(async (tx) => {
+          const beforeRows = await tx.select().from(walletPartyTransactions).where(where).for("update");
+          if (beforeRows.some((row) => row.sourceTransactionId !== null)) {
+            throw new Error("Edit this linked entry from the original transaction.");
+          }
           const updatedRows = await tx.update(walletPartyTransactions)
-            .set(values)
+            .set({ ...values, updatedAt: new Date() })
             .where(where)
             .returning();
           for (const row of updatedRows) {
+            const beforeRow = beforeRows.find((item) => item.id === row.id);
+            if (beforeRow) {
+              await insertEditHistory(
+                tx,
+                user,
+                "party_transactions",
+                row.id,
+                getChangedFields(beforeRow as any, row as any, [
+                  "party_id",
+                  "entry_date",
+                  "entry_type",
+                  "amount_npr",
+                  "remark",
+                  "nepali_account_id",
+                ]),
+              );
+            }
             await tx.delete(walletNepaliAccountLedger).where(and(
               eq(walletNepaliAccountLedger.sourceId, row.id),
               inArray(walletNepaliAccountLedger.sourceType, ["PARTY_RECEIVE", "PARTY_PAY"]),

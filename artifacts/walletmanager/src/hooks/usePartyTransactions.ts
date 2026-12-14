@@ -283,6 +283,7 @@ export function useUpdatePartyTransaction() {
       queryClient.invalidateQueries({ queryKey: ['all-party-transactions'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['nepali-accounts-with-balances'] });
+      queryClient.invalidateQueries({ queryKey: ['edit-history'] });
       queryClient.invalidateQueries({ queryKey: ['user-activity-logs'] });
       toast.success('Entry updated');
     },

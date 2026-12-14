@@ -616,7 +616,7 @@ export default function NetworthDatabase() {
             </div>
           </div>
           <DialogFooter className="gap-2 sm:justify-between">
-            {subEditingId ? (
+            {subEditingId && isAdmin ? (
               <Button
                 variant="destructive"
                 onClick={() => {
